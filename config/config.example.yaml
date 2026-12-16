@@ -69,6 +69,7 @@ piweb:
   bash_timeout_s: 900            # default timeout of the agent's shell commands
   http_idle_timeout_ms: 1800000  # max wait without bytes from the model (0 = never)
   provider_timeout_ms: 3600000   # per-request timeout towards the model
+  ask_timeout_ms: 3600000        # how long a session's question waits for the owner (0 = no limit)
 
 # Modules: the project's package.json (famulus.modules) lists what the image contains;
 # more can be listed here (package names or paths). Each module reads its own section
