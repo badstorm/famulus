@@ -1,4 +1,5 @@
 import { Pool } from 'pg';
+import { acquirePool, describeDb, releasePool } from '../db/pool';
 import { BaseModule, TaskRegistry } from '../types/module';
 import { logger } from '../utils/logger';
 import { ACTIVITY_REGISTRY, KIND_LLM, STATUS_DONE, STATUS_ERROR } from '../activity';
@@ -20,8 +21,9 @@ export class ProcessingStats {
 
 export class DatabaseModule extends BaseModule {
   name = 'database';
-  description = 'PostgreSQL: task queue, actions, log and Web UI users';
-  requiredConfig = ['processing'];
+  description = 'Task queue, activity log and Web UI users (PostgreSQL, or embedded PGlite)';
+  // Always loaded: without processing.db_host the data goes to the embedded database.
+  requiredConfig: string[] = [];
   
   private pool: Pool;
   MAX_RETRIES = 5;
@@ -36,18 +38,8 @@ export class DatabaseModule extends BaseModule {
 
   async setup(config: any): Promise<void> {
     const pconf = config.processing;
-    logger.info(`Connecting to PostgreSQL at ${pconf.dbHost}:${pconf.dbPort}/${pconf.dbName}`);
-    
-    this.pool = new Pool({
-      host: pconf.dbHost,
-      port: pconf.dbPort,
-      database: pconf.dbName,
-      user: pconf.dbUser,
-      password: pconf.dbPassword,
-      max: 20,
-      idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 5000,
-    });
+    logger.info(`Connecting to ${describeDb(pconf)}`);
+    this.pool = await acquirePool(pconf, 20);
 
     // ATTENZIONE: deve essere atteso, altrimenti il primo tick parte prima che le tabelle esistano e l'agente crasha a freddo.
     await this.createTables();
@@ -65,9 +57,8 @@ export class DatabaseModule extends BaseModule {
   }
 
   teardown(): void {
-    if (this.pool) {
-      this.pool.end();
-    }
+    releasePool(this.pool).catch((err) => logger.warning(`Database: close failed: ${err}`));
+    this.pool = null as any;
   }
 
   private async query(sql: string, params: any[] = []): Promise<any> {

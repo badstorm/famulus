@@ -71,7 +71,7 @@ export const kbRoutes: FastifyPluginAsync<KbRoutesOptions> = async function (
     if (!kb) {
       return reply
         .code(503)
-        .send({ detail: 'Knowledge Base non disponibile: serve il modulo KB e Postgres configurato' });
+        .send({ detail: 'Knowledge Base non disponibile: serve il modulo KB' });
     }
     try {
       const file = await request.file();

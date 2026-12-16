@@ -30,6 +30,7 @@ export interface AiConfig {
 
 export interface ProcessingConfig {
   pollIntervalSeconds: number;
+  /** Empty: the embedded database (PGlite) under DATA_DIR/db. */
   dbHost: string;
   dbPort: number;
   dbName: string;
@@ -124,7 +125,7 @@ export class ConfigLoader {
   private static parseConfig(data: any): Config {
     // Tollerante a sezioni mancanti (usato anche da loadForWebUi)
     const ai = data.ai || {};
-    const processingRaw = data.processing;
+    const processingRaw = data.processing || null;
 
     return {
       ai: {
@@ -147,14 +148,15 @@ export class ConfigLoader {
       log: {
         level: data.log?.level || 'info'
       },
-      processing: processingRaw ? {
-        pollIntervalSeconds: processingRaw.poll_interval_seconds,
-        dbHost: processingRaw.db_host || 'localhost',
-        dbPort: processingRaw.db_port || 5432,
-        dbName: processingRaw.db_name || 'famulus',
-        dbUser: processingRaw.db_user || 'famulus',
-        dbPassword: processingRaw.db_password || ''
-      } : undefined,
+      // Always present: there is always a database, and tasks with requiredConfig ['processing'] count on it.
+      processing: {
+        pollIntervalSeconds: processingRaw?.poll_interval_seconds || 300,
+        dbHost: String(processingRaw?.db_host || '').trim(),
+        dbPort: processingRaw?.db_port || 5432,
+        dbName: processingRaw?.db_name || 'famulus',
+        dbUser: processingRaw?.db_user || 'famulus',
+        dbPassword: processingRaw?.db_password || ''
+      },
       extra: Object.keys(data).filter(key => 
         !['ai', 'processing', 'log'].includes(key)
       ).reduce((acc, key) => {
@@ -167,10 +169,6 @@ export class ConfigLoader {
   private static validate(config: Config): void {
     if (!config.ai.defaultSystemPrompt) {
       throw new Error('ai.default_system_prompt cannot be empty');
-    }
-    
-    if (config.processing && !config.processing.dbHost) {
-      throw new Error('processing.db_host cannot be empty');
     }
   }
 }

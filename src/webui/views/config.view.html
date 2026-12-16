@@ -184,16 +184,19 @@
   <div class="tab-pane fade {% if active_tab == 'processing' %}show active{% endif %}" id="tab-processing" role="tabpanel">
     <form method="post" action="/config">
       <input type="hidden" name="active_tab" value="processing">
-      <div class="form-check mb-3">
-        <input class="form-check-input" type="checkbox" name="has_processing" value="1" id="has_processing"
-               {% if form.processing %}checked{% endif %} data-toggle-section="processing-section">
-        <label class="form-check-label" for="has_processing">Abilita persistenza PostgreSQL (coda task, log, chat, attività)</label>
-      </div>
-      <div class="row g-3" id="processing-section">
+      <div class="row g-3 mb-3">
         <div class="col-md-2">
           <label class="form-label">Poll interval (s)</label>
           <input type="number" class="form-control" name="processing_poll_interval_seconds" value="{{ (form.processing or {}).poll_interval_seconds or 300 }}">
         </div>
+      </div>
+      <div class="form-check mb-1">
+        <input class="form-check-input" type="checkbox" name="has_processing" value="1" id="has_processing"
+               {% if (form.processing or {}).db_host %}checked{% endif %} data-toggle-section="processing-section">
+        <label class="form-check-label" for="has_processing">Usa un server PostgreSQL esterno</label>
+      </div>
+      <p class="form-text mb-3">Senza server esterno coda task, attività e utenti della Web UI stanno nel database integrato (PGlite) in <code>/data/db</code>. Il server esterno serve quando più agenti condividono lo stesso PostgreSQL.</p>
+      <div class="row g-3" id="processing-section">
         <div class="col-md-3">
           <label class="form-label">DB host</label>
           <input type="text" class="form-control" name="processing_db_host" value="{{ (form.processing or {}).db_host }}">
