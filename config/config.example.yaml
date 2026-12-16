@@ -40,10 +40,11 @@ ai:
 log:
   level: "info"
 
-# State, queue and Web UI users (PostgreSQL). Needed by most modules.
+# State, queue and Web UI users. Without db_host: the embedded database (PGlite) in /data/db.
+# Set db_host for an external PostgreSQL (several agents sharing one server).
 processing:
   poll_interval_seconds: 300
-  db_host: "postgres"
+  db_host: ""
   db_port: 5432
   db_name: "famulus"
   db_user: "famulus"

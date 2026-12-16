@@ -37,8 +37,8 @@ export interface ServerOptions {
   staticDir?: string | string[];
   /** Environment: 'development' or 'production' */
   env?: string;
-  /** Configurazione PostgreSQL condivisa con DatabaseModule. */
-  database?: WebuiDatabaseConfig;
+  /** The database shared with DatabaseModule; without db_host, the embedded one. */
+  database?: WebuiDatabaseConfig | null;
   /** Static dir of each module, served under /static/modules/<name>/. */
   moduleStatic?: Record<string, string>;
 }
@@ -64,17 +64,15 @@ export async function createServer(options: ServerOptions = {}): Promise<Fastify
   let authStore: AuthStore = new FileAuthStore();
   let sessionStore: any = new FileSessionStore();
   let postgresAuthStore: PostgresAuthStore | null = null;
-  if (options.database) {
-    try {
-      postgresAuthStore = new PostgresAuthStore(options.database);
-      await postgresAuthStore.init();
-      authStore = postgresAuthStore;
-      sessionStore = new PostgresSessionStore(postgresAuthStore.pool);
-    } catch (err) {
-      await postgresAuthStore?.close().catch(() => {});
-      postgresAuthStore = null;
-      logger.warning(`Web UI: PostgreSQL auth/sessioni non disponibile, fallback su file: ${err}`);
-    }
+  try {
+    postgresAuthStore = new PostgresAuthStore(options.database);
+    await postgresAuthStore.init();
+    authStore = postgresAuthStore;
+    sessionStore = new PostgresSessionStore(postgresAuthStore.pool);
+  } catch (err) {
+    await postgresAuthStore?.close().catch(() => {});
+    postgresAuthStore = null;
+    logger.warning(`Web UI: database for auth/sessions not available, falling back to files: ${err}`);
   }
   loginController.useStore(authStore);
 

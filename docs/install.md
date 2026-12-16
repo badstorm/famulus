@@ -50,8 +50,9 @@ core checkout instead of the core on npm.
 ## First start
 
 On first start the container copies the project's `config/config.yaml` to `data/config/config.yaml`. Set the
-model server, PostgreSQL and the modules' sections there or from the Web UI (`/config`), then restart. Every
-setting is described in [Configuration](configuration.md).
+model server and the modules' sections there or from the Web UI (`/config`), then restart. Every
+setting is described in [Configuration](configuration.md). The queue and the Web UI users go to an embedded
+database in `data/db`: no PostgreSQL to install ([Database](configuration.md#database)).
 
 ## Several agents, production
 

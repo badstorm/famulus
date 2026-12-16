@@ -158,17 +158,16 @@ function buildDataFromForm(existing: any, form: Record<string, string>) {
   }
 
   if (tab === 'processing') {
-    if (form.has_processing === '1') {
-      data.processing = {
-        poll_interval_seconds: getInt(form.processing_poll_interval_seconds, 300),
-        db_host: form.processing_db_host || 'localhost',
+    // Without an external server the section keeps only the poll interval: the agent uses the embedded database.
+    data.processing = { poll_interval_seconds: getInt(form.processing_poll_interval_seconds, 300) };
+    if (form.has_processing === '1' && String(form.processing_db_host || '').trim()) {
+      Object.assign(data.processing, {
+        db_host: String(form.processing_db_host).trim(),
         db_port: getInt(form.processing_db_port, 5432),
         db_name: form.processing_db_name || 'famulus',
         db_user: form.processing_db_user || 'famulus',
         db_password: form.processing_db_password || '',
-      };
-    } else {
-      delete data.processing;
+      });
     }
   }
 

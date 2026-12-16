@@ -28,7 +28,7 @@ podman run -d --name my-agent -p 127.0.0.1:3000:3000 \
   -v ./data:/data:Z,U -v ./projects:/projects:Z,U my-agent
 ```
 
-Open `http://localhost:3000`, set the model server, PostgreSQL and the modules in `/config`, and restart.
+Open `http://localhost:3000`, set the model server and the modules in `/config`, and restart.
 
 To build the core and the modules yourself, see [from source](docs/install.md#from-source).
 

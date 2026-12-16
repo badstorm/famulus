@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { Pool } from 'pg';
+import { acquirePool, describeDb, DbConfig, releasePool } from '../../db/pool';
 import { logger } from '../../utils/logger';
 
 export const DEFAULT_PASSWORD = 'admin';
@@ -90,34 +91,18 @@ export class FileAuthStore implements AuthStore {
   }
 }
 
-export interface WebuiDatabaseConfig {
-  dbHost: string;
-  dbPort: number;
-  dbName: string;
-  dbUser: string;
-  dbPassword: string;
-}
+export type WebuiDatabaseConfig = DbConfig;
 
-/** Auth e sessioni Web UI nello stesso PostgreSQL gia' usato da FamulusAgent. */
+/** Web UI auth and sessions in the agent's database (external PostgreSQL or embedded PGlite). */
 export class PostgresAuthStore implements AuthStore {
-  readonly pool: Pool;
+  pool: Pool = null as any;
   private initialized = false;
 
-  constructor(private config: WebuiDatabaseConfig) {
-    this.pool = new Pool({
-      host: config.dbHost,
-      port: config.dbPort,
-      database: config.dbName,
-      user: config.dbUser,
-      password: config.dbPassword,
-      max: 5,
-      idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 5000,
-    });
-  }
+  constructor(private config?: WebuiDatabaseConfig | null) {}
 
   async init(): Promise<void> {
     if (this.initialized) return;
+    if (!this.pool) this.pool = await acquirePool(this.config, 5);
     await this.pool.query(`
       CREATE TABLE IF NOT EXISTS webui_auth_users (
         username TEXT PRIMARY KEY,
@@ -135,7 +120,7 @@ export class PostgresAuthStore implements AuthStore {
     await this.migratePasswordFile();
     await this.migrateSessionFile();
     this.initialized = true;
-    logger.info(`Web UI auth/sessioni su PostgreSQL ${this.config.dbHost}:${this.config.dbPort}/${this.config.dbName}`);
+    logger.info(`Web UI auth/sessions on ${describeDb(this.config)}`);
   }
 
   private async migratePasswordFile(): Promise<void> {
@@ -203,6 +188,8 @@ export class PostgresAuthStore implements AuthStore {
   }
 
   async close(): Promise<void> {
-    await this.pool.end();
+    const pool = this.pool;
+    this.pool = null as any;
+    await releasePool(pool);
   }
 }
