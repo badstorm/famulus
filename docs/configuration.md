@@ -9,7 +9,7 @@ documents every key of the core). The Web UI edits it at `/config`; restart afte
 | `ai` | the model server (`openai_base_url`, `openai_model_id`, ...), the system prompt, the language; `ai.cloud` for [cloud consult](cloud-consult.md) |
 | `processing` | the poll interval and PostgreSQL (state, queue, Web UI users) |
 | `webui` | the Web UI, and its home page (PI Web) |
-| `piweb` | PI Web: projects root, session timeouts, the agent's shell timeout |
+| `piweb` | PI Web: projects root, session timeouts, how long a question waits for the owner, the agent's shell timeout |
 | `log` | the log level |
 | any other | a module's section (`mail`, `chat`, ...): see the module's documentation |
 

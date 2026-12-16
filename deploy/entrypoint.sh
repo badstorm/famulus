@@ -37,7 +37,7 @@ if [ -d /app/piweb-plugins ]; then
   done
 fi
 
-# ask_user off: unattended runs, nobody answers.
+# ask_user off unless a module answers the questions (e.g. the chat sets it in session.env).
 : "${PI_WEB_ASK_USER:=false}"
 export PI_WEB_ASK_USER
 
