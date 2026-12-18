@@ -24,6 +24,16 @@ export interface AiConfig {
   /** The local OpenAI-compatible server (Malleus), as written in ai.openai_base_url / ai.openai_model_id. */
   openaiBaseUrl: string;
   openaiModelId: string;
+  /** The model's provider id in the harness's catalog (no "/"): model_name is "<openaiProviderId>/<openaiModelId>". */
+  openaiProviderId: string;
+  openaiModelDisplayName: string;
+  /** Optional model details; unset ones are read from the server's /v1/models or left to the harness. */
+  openaiContextWindow?: number;
+  openaiMaxTokens?: number;
+  openaiSupportsImages?: boolean;
+  openaiReasoning?: boolean;
+  openaiThinkingFormat?: string;
+  openaiThinkingLevelMap?: Record<string, any>;
   /** The cloud model the local one may consult; undefined = off. */
   cloud?: CloudConfig;
 }
@@ -117,6 +127,14 @@ export class ConfigLoader {
         embeddingDimensions: ai.embedding_dimensions || 1024,
         openaiBaseUrl: String(ai.openai_base_url || '').trim(),
         openaiModelId: String(ai.openai_model_id || '').trim(),
+        openaiProviderId: String(ai.openai_provider_id || '').trim() || 'llama',
+        openaiModelDisplayName: String(ai.openai_model_display_name || '').trim(),
+        openaiContextWindow: Number(ai.openai_context_window) || undefined,
+        openaiMaxTokens: Number(ai.openai_max_tokens) || undefined,
+        openaiSupportsImages: typeof ai.openai_supports_images === 'boolean' ? ai.openai_supports_images : undefined,
+        openaiReasoning: typeof ai.openai_reasoning === 'boolean' ? ai.openai_reasoning : undefined,
+        openaiThinkingFormat: ai.openai_thinking_format || undefined,
+        openaiThinkingLevelMap: ai.openai_thinking_level_map || undefined,
         cloud: parseCloudConfig(ai.cloud),
       },
       log: {

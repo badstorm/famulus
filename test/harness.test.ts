@@ -12,7 +12,7 @@ const { HarnessAiClient, NO_HARNESS } = require('../dist/ai/harness-client');
 const { FamulusAgent } = require('../dist/core/agent');
 
 const ai = { provider: 'fake', modelName: 'local/model', apiKey: '', openaiBaseUrl: 'http://127.0.0.1:1/v1', openaiModelId: 'model' };
-const config = { ai: { ...ai, defaultSystemPrompt: 'You help.' }, extra: {} };
+const config = { ai: { ...ai, defaultSystemPrompt: 'You help.' }, extra: { fake: { bash_timeout_s: 5 } } };
 
 // An harness that answers with a fixed text and records what it was asked.
 function fakeHarness(id = 'fake', answer = 'Done. ```json\n{"ok": true}\n```') {
@@ -25,6 +25,7 @@ function fakeHarness(id = 'fake', answer = 'Done. ```json\n{"ok": true}\n```') {
       assert.equal(ctx.ai.modelName, 'local/model');
       assert.match(ctx.systemPrompt, /You help\./);
       assert.ok(ctx.dataDir.startsWith(tmpData));
+      assert.deepEqual(ctx.settings, id === 'fake' ? { bash_timeout_s: 5 } : {});
     },
     async openSession(opts: any) {
       return {
@@ -88,4 +89,27 @@ test('the agent picks the harness named by ai.provider, or the only one', () => 
   assert.equal(agent.harness, a);
   agent.config = { ...config, ai: { ...config.ai, provider: 'pi' } };
   assert.equal(agent.harness, null);
+});
+
+test('the config gives the harness the model details and its own section', () => {
+  const file = path.join(tmpData, 'config.yaml');
+  fs.writeFileSync(file, [
+    'ai:',
+    '  default_system_prompt: "x"',
+    '  openai_base_url: "http://127.0.0.1:9/v1"',
+    '  openai_provider_id: "malleus"',
+    '  openai_model_id: "qwen"',
+    '  openai_context_window: 65536',
+    '  openai_supports_images: false',
+    'pi:',
+    '  bash_timeout_s: 60',
+    '',
+  ].join('\n'));
+  const { ConfigLoader } = require('../dist/config');
+  const config = ConfigLoader.loadWithEnv(file);
+  assert.equal(config.ai.openaiProviderId, 'malleus');
+  assert.equal(config.ai.openaiContextWindow, 65536);
+  assert.equal(config.ai.openaiSupportsImages, false);
+  assert.equal(config.ai.openaiReasoning, undefined);
+  assert.deepEqual(config.extra.pi, { bash_timeout_s: 60 });
 });

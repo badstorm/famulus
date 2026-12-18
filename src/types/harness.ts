@@ -2,7 +2,7 @@
 
 /** What the core hands a harness before its first session. */
 export interface HarnessContext {
-  /** The `ai` section: model server, model, key, thinking level, the harness's own settings. */
+  /** The `ai` section: model server, model, key, thinking level. */
   ai: {
     provider: string;
     modelName: string;
@@ -12,6 +12,8 @@ export interface HarnessContext {
     openaiModelId: string;
     [key: string]: any;
   };
+  /** The harness's own config section, named after its id (e.g. `pi:`), as written in the YAML; empty if absent. */
+  settings: Record<string, any>;
   /** The system prompt the core built from the config and the loaded modules. */
   systemPrompt: string;
   /** Where the harness may keep its own state (profile, caches): inside the agent's data directory. */
@@ -29,6 +31,8 @@ export interface HarnessAttachment {
 /** One step of a session, in the order the harness produced it. */
 export type HarnessEvent =
   | { type: 'text'; delta: string }
+  /** A whole assistant message, once complete: the text between tool calls, and the final answer. */
+  | { type: 'message'; text: string }
   | { type: 'tool_start'; toolCallId: string; name: string; args?: any }
   | { type: 'tool_end'; toolCallId: string; name: string; isError: boolean }
   | { type: 'end'; text: string }
@@ -36,16 +40,33 @@ export type HarnessEvent =
 
 export type HarnessListener = (event: HarnessEvent) => void;
 
+/** A tool the core gives the agent for one session (e.g. ask_owner, consult_cloud). */
+export interface HarnessTool {
+  name: string;
+  /** What the model reads to decide when to call it. */
+  description: string;
+  /** The arguments, as a JSON schema object. */
+  parameters: Record<string, any>;
+  /** Runs the tool; the text goes back to the model. Must stop when the signal aborts. */
+  execute(args: any, signal: AbortSignal): Promise<string>;
+}
+
 export interface HarnessSessionOptions {
   /** Working directory of the session: the agent reads and writes files here. */
   cwd: string;
   /** Overrides the context's system prompt for this session. */
   systemPrompt?: string;
+  /** Tools the core adds to the harness's own ones for this session. */
+  tools?: HarnessTool[];
+  /** Continue an earlier session: the `resumeRef` it had. Missing or unknown: a new session. */
+  resume?: string;
 }
 
 /** A conversation with the agent in one working directory. */
 export interface HarnessSession {
   readonly id: string;
+  /** What to pass as `resume` to continue this session later, also after a restart. */
+  readonly resumeRef: string;
   /** Sends a prompt and resolves with the final answer once the agent is idle; rejects on a harness error. */
   prompt(text: string, attachments?: HarnessAttachment[]): Promise<string>;
   /** Every event of the session from now on; returns the unsubscribe function. */
