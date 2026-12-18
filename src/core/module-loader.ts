@@ -1,4 +1,4 @@
-// Finds modules (packages, local paths, built-in and legacy directories) and what each one brings: code, skills, tools, views, static assets.
+// Finds modules (packages, local paths, built-in and legacy directories) and what each one brings: code, skills, tools, migrations.
 import * as fs from 'fs';
 import * as path from 'path';
 import { BaseModule } from '../types/module';
@@ -11,8 +11,6 @@ export interface FamulusManifest {
   module?: string;
   skills?: string;
   tools?: string;
-  views?: string;
-  static?: string;
   /** Drizzle migrations of the module's tables (drizzle-kit's out folder), applied by the core before the module starts. */
   migrations?: string;
   /** Project only: the modules the project installs. */
@@ -28,8 +26,6 @@ export interface ModuleSource {
   modules: BaseModule[];
   skillsDir?: string;
   toolsDir?: string;
-  viewsDir?: string;
-  staticDir?: string;
   migrationsDir?: string;
   /** The package's name, which also names its migrations table. */
   packageName?: string;
@@ -92,8 +88,19 @@ export function installCoreAlias(): void {
 
 function exportedModules(mod: any): BaseModule[] {
   const list = mod?.MODULES ?? (mod?.MODULE ? [mod.MODULE] : mod?.default?.MODULES ?? (mod?.default?.MODULE ? [mod.default.MODULE] : []));
-  return (Array.isArray(list) ? list : [list]).filter((m: any) => m && typeof m.setup === 'function' && m.name);
+  return (Array.isArray(list) ? list : [list])
+    .filter((m: any) => m && typeof m.setup === 'function' && m.name)
+    .filter((m: any) => {
+      const legacy = LEGACY_MEMBERS.filter((k) => m[k] !== undefined && !(Array.isArray(m[k]) && !m[k].length));
+      if (!legacy.length) return true;
+      logger.error(`Module [${m.name}] not loaded: it declares ${legacy.join(', ')}, from the Web UI that Famulus no longer has. `
+        + 'Declare configSection (a JSON Schema) and actions instead: see docs/modules.md.');
+      return false;
+    });
 }
+
+// Members of the removed Web UI: a module that still has them was written for an older core.
+const LEGACY_MEMBERS = ['webui', 'navItems', 'configTabs'];
 
 function dirIf(root: string, rel?: string): string | undefined {
   if (!rel) return undefined;
@@ -121,8 +128,6 @@ function loadPackageSource(spec: string): ModuleSource {
     modules,
     skillsDir: dirIf(dir, manifest.skills ?? 'skills'),
     toolsDir: dirIf(dir, manifest.tools ?? 'tools'),
-    viewsDir: dirIf(dir, manifest.views),
-    staticDir: dirIf(dir, manifest.static),
     migrationsDir: dirIf(dir, manifest.migrations),
     packageName: pkg.name || path.basename(dir),
   };
@@ -174,7 +179,7 @@ export function loadModuleSources(config?: any): ModuleSource[] {
 
   if (process.env.AGENT_MODULES_DIR) sources.push(scanDirectory(process.env.AGENT_MODULES_DIR, seenStems));
 
-  // The project contributes skills, tools, views and assets like a module, with no code.
+  // The project contributes skills and tools like a module, with no code.
   const project = projectManifest();
   if (project) {
     sources.push({
@@ -183,8 +188,6 @@ export function loadModuleSources(config?: any): ModuleSource[] {
       modules: [],
       skillsDir: dirIf(project.dir, project.manifest.skills ?? 'skills'),
       toolsDir: dirIf(project.dir, project.manifest.tools ?? 'tools'),
-      viewsDir: dirIf(project.dir, project.manifest.views ?? 'views'),
-      staticDir: dirIf(project.dir, project.manifest.static ?? 'static'),
     });
   }
 
@@ -206,7 +209,7 @@ export function loadModuleSources(config?: any): ModuleSource[] {
   return sources;
 }
 
-/** Module instances in load order, without isAvailable()/setup(): for the Web UI and the CLI. */
+/** Module instances in load order, without isAvailable()/setup(): for the CLI. */
 export function moduleInstances(config?: any): BaseModule[] {
   return loadModuleSources(config).flatMap((s) => s.modules);
 }

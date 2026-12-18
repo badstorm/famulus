@@ -4,8 +4,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { CONSULT } from '../consult/consult';
-import { FileAuthStore } from '../webui/auth/store';
-import { logBroadcaster } from '../webui/streaming';
+import { OwnerPassword } from '../owner/password';
+import { logBuffer } from '../utils/log-buffer';
+import { configSections, keepSecrets, maskSecrets, readConfigFile, validateSection, writeConfigSection } from '../config/sections';
+import { scheduleRestart } from '../server/restart';
+import { engineOf, fetchModelInfo } from '../ai/malleus';
 import { HISTORY_FILE, NOTES_FILE } from '../runs/memory';
 import { loadSkillsFromDir, userSkillsDir } from '../utils/skills';
 import { logger } from '../utils/logger';
@@ -21,8 +24,10 @@ export interface ApiOptions {
     events: import('events').EventEmitter;
     harness?: { id: string } | null;
   };
-  /** The YAML file the agent runs on, for GET /config. */
+  /** The YAML file the agent runs on: read and written by /config. */
   configPath?: string;
+  /** Restarts the process (POST /restart); default: exit after the answer and start again. */
+  restart?: () => void;
 }
 
 /** The events a client can follow live on GET /events. */
@@ -35,17 +40,6 @@ const VERSION: string = (() => {
     return '';
   }
 })();
-
-const SECRET_KEY = /(password|secret|token|api_?key|private_?key)$/i;
-
-/** The config with every secret value replaced by "***" (keys named like password, token, secret, api_key). */
-export function maskSecrets(value: any, key = ''): any {
-  if (Array.isArray(value)) return value.map((v) => maskSecrets(v));
-  if (value && typeof value === 'object') {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskSecrets(v, k)]));
-  }
-  return SECRET_KEY.test(key) && value !== '' && value != null ? '***' : value;
-}
 
 const SKILL_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const MAX_FILE = 200_000;
@@ -80,6 +74,14 @@ function tooManyFailures(ip: string): boolean {
   const recent = (failures.get(ip) || []).filter((t) => now - t < 15 * 60_000);
   failures.set(ip, recent);
   return recent.length >= 10;
+}
+
+function healthOf(m: any): { state: string; message?: string } {
+  try {
+    return m.getHealthStatus?.() || { state: 'unknown' };
+  } catch (exc: any) {
+    return { state: 'error', message: String(exc?.message || exc) };
+  }
 }
 
 export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise<void> {
@@ -121,12 +123,12 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
     const ip = request.ip;
     if (tooManyFailures(ip)) return reply.code(429).send({ error: 'too many failed attempts: try again later' });
     // Read at every request: the CLI may have changed the password while the agent runs.
-    const owner = new FileAuthStore();
-    if (!(await owner.validatePassword(String(body.password || '')))) {
+    const owner = new OwnerPassword();
+    if (!owner.validate(String(body.password || ''))) {
       failures.get(ip)!.push(Date.now());
       return reply.code(401).send({ error: 'wrong password' });
     }
-    if (await owner.isDefaultPassword()) {
+    if (owner.isDefault()) {
       return reply.code(403).send({ error: "the owner's password is still the default one: set it first (famulus owner password)" });
     }
     const created = await tokens.create(String(body.device || ''));
@@ -146,15 +148,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
   // --- status ---
 
   app.get('/status', async () => {
-    const modules = Array.from(agent.modules.values()).map((m: any) => {
-      let health: any = { state: 'unknown' };
-      try {
-        health = m.getHealthStatus?.() || health;
-      } catch (exc: any) {
-        health = { state: 'error', message: String(exc?.message || exc) };
-      }
-      return { name: m.name, description: m.description, health };
-    });
+    const modules = Array.from(agent.modules.values()).map((m: any) => ({ name: m.name, description: m.description, health: healthOf(m) }));
     const r = agent.runs;
     return {
       version: VERSION,
@@ -165,6 +159,25 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
       openRequests: r ? (await r.owner.open()).length : 0,
       consult: { model: CONSULT.cloudModel, enabled: CONSULT.enabled, paused: CONSULT.paused },
     };
+  });
+
+  // The model server: with Malleus, whether the model is loaded and what it can do (context window, vision, reasoning).
+  app.get('/model', async () => {
+    const ai = opts.configPath && fs.existsSync(opts.configPath) ? readConfigFile(opts.configPath).ai || {} : {};
+    const engine = engineOf(ai);
+    const baseUrl = String(ai.openai_base_url || '');
+    const modelId = String(ai.openai_model_id || '');
+    let info = null;
+    let error = null;
+    if (engine === 'malleus' && baseUrl && modelId) {
+      try {
+        info = await fetchModelInfo(baseUrl, modelId, process.env.OPENAI_API_KEY || process.env.AI_API_KEY || ai.api_key || undefined);
+        if (!info) error = `model ${modelId} is not on the server`;
+      } catch (exc: any) {
+        error = String(exc?.message || exc);
+      }
+    }
+    return { engine, baseUrl, modelId, info, error };
   });
 
   // --- runs ---
@@ -276,12 +289,84 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
     });
   });
 
+  // --- modules and their actions ---
+
+  const sections = () => configSections(agent.modules.values());
+
+  app.get('/modules', async () => ({
+    modules: Array.from(agent.modules.values()).map((m: any) => ({
+      name: m.name,
+      description: m.description,
+      health: healthOf(m),
+      configSection: m.configSection?.section ?? null,
+      actions: Object.entries(m.actions || {}).map(([name, a]: [string, any]) => ({
+        name, title: a.title, description: a.description ?? null, input: a.input ?? null,
+      })),
+    })),
+  }));
+
+  app.post('/modules/:name/actions/:action', async (request) => {
+    const { name, action } = request.params as any;
+    const module: any = agent.modules.get(String(name));
+    if (!module) throw notFound(`module ${name}`);
+    const act = module.actions?.[String(action)];
+    if (!act) throw notFound(`action ${action} of module ${name}`);
+    const input = (request.body as any)?.input ?? {};
+    if (act.input) {
+      const errors = validateSection(act.input, input);
+      if (errors.length) throw bad(`invalid input: ${errors.join('; ')}`);
+    }
+    const section = module.configSection?.section;
+    const config = section && opts.configPath && fs.existsSync(opts.configPath) ? readConfigFile(opts.configPath)[section] ?? null : null;
+    try {
+      return { result: (await act.run(input, { config, modules: agent.modules })) ?? null };
+    } catch (exc: any) {
+      throw new HttpError(422, String(exc?.message || exc));
+    }
+  });
+
   // --- config, skills, consultations, logs ---
 
-  app.get('/config', async () => {
+  const configFile = () => {
     if (!opts.configPath || !fs.existsSync(opts.configPath)) throw notFound('config file');
-    const yaml = require('js-yaml');
-    return { path: opts.configPath, config: maskSecrets(yaml.load(fs.readFileSync(opts.configPath, 'utf8')) || {}) };
+    return opts.configPath;
+  };
+
+  app.get('/config', async () => {
+    const file = configFile();
+    const data = readConfigFile(file);
+    const schemas = new Map(sections().map((s) => [s.section, s.schema]));
+    return { path: file, config: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, maskSecrets(v, schemas.get(k), k)])) };
+  });
+
+  app.get('/config/schema', async () => ({
+    sections: sections().map((s) => ({
+      section: s.section, title: s.title, description: s.description ?? null, module: s.module ?? null, schema: s.schema,
+    })),
+  }));
+
+  app.put('/config/:section', async (request, reply) => {
+    const file = configFile();
+    const name = String((request.params as any).section);
+    const described = sections().find((s) => s.section === name);
+    if (!described) throw notFound(`config section ${name} (no core section and no loaded module declares it)`);
+    const body: any = request.body || {};
+    if (!('value' in body)) throw bad('the body is { "value": <the section> }, or { "value": null } to remove it');
+    let value = body.value;
+    if (value !== null) {
+      value = keepSecrets(value, readConfigFile(file)[name], described.schema, name);
+      const errors = validateSection(described.schema, value);
+      if (errors.length) return reply.code(400).send({ error: `invalid ${name} section: ${errors.join('; ')}`, errors });
+    }
+    writeConfigSection(file, name, value);
+    logger.info(`api: config section ${name} ${value === null ? 'removed' : 'saved'}; it applies after a restart`);
+    return { saved: true, restartRequired: true };
+  });
+
+  app.post('/restart', async (_request, reply) => {
+    logger.info('api: restart requested');
+    reply.raw.on('finish', () => (opts.restart || scheduleRestart)());
+    return { restarting: true };
   });
 
   const skillFile = (name: string) => {
@@ -329,6 +414,6 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
   app.get('/logs', async (request) => {
     const q: any = request.query || {};
     const lines = Math.min(q.lines ? intParam(q.lines, 'lines') : 200, 1000);
-    return { lines: logBroadcaster.getHistory().slice(-lines) };
+    return { lines: logBuffer.last(lines) };
   });
 }

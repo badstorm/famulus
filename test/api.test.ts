@@ -1,5 +1,6 @@
 // The client API: device tokens and the owner's password, runs, the agent's questions answered over HTTP, live
-// events, config with secrets masked, skills, revoking a token, and the OpenAPI file listing exactly the routes.
+// events, config read and written by section against its schema, module actions, skills, revoking a token, and the
+// OpenAPI file listing exactly the routes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'events';
@@ -17,8 +18,9 @@ const yaml = require('js-yaml');
 const { DatabaseModule } = require('../dist/modules/database');
 const { RunService } = require('../dist/runs/service');
 const { parseRunsConfig } = require('../dist/runs/types');
-const { apiRoutes, maskSecrets } = require('../dist/api/routes');
-const { FileAuthStore } = require('../dist/webui/auth/store');
+const { apiRoutes } = require('../dist/api/routes');
+const { maskSecrets } = require('../dist/config/sections');
+const { OwnerPassword } = require('../dist/owner/password');
 
 // The agent: asks the owner when the prompt says so, otherwise answers.
 const harness = {
@@ -44,7 +46,31 @@ const harness = {
 };
 
 const configPath = path.join(root, 'config.yaml');
-fs.writeFileSync(configPath, 'ai:\n  api_key: "sk-secret"\n  openai_model_id: "m"\nmail:\n  password: "pw"\n  host: "imap.example.com"\n');
+fs.writeFileSync(configPath, 'ai:\n  api_key: "sk-secret"\n  openai_model_id: "m"\n  default_system_prompt: "Be useful."\n'
+  + 'mail:\n  password: "pw"\n  host: "imap.example.com"\nother:\n  token: "t"\n');
+
+// A module with a config section and actions.
+const restarts: number[] = [];
+const mailModule = {
+  name: 'mail', description: 'Email', getHealthStatus: () => ({ state: 'ok' }),
+  configSection: {
+    section: 'mail', title: 'Email',
+    schema: {
+      type: 'object', additionalProperties: false, required: ['host'],
+      properties: { host: { type: 'string', minLength: 1 }, port: { type: 'integer' }, password: { type: 'string', writeOnly: true } },
+    },
+  },
+  actions: {
+    check: {
+      title: 'Check the mailbox',
+      input: { type: 'object', properties: { folder: { type: 'string' } }, required: ['folder'] },
+      run: (input: any, ctx: any) => {
+        if (input.folder === 'broken') throw new Error('no such folder');
+        return { folder: input.folder, host: ctx.config.host, password: ctx.config.password };
+      },
+    },
+  },
+};
 
 let app: any;
 let database: any;
@@ -69,8 +95,8 @@ test.before(async () => {
   app.addHook('onRoute', (r: any) => {
     for (const m of [].concat(r.method)) if (m !== 'HEAD') routes.push(`${String(m).toUpperCase()} ${r.url}`);
   });
-  const agent = { runs, modules: new Map([['database', database]]), config: { ai: { modelName: 'local/m' } }, events, harness };
-  await app.register(apiRoutes, { prefix: '/api/v1', agent, configPath });
+  const agent = { runs, modules: new Map<string, any>([['database', database], ['mail', mailModule]]), config: { ai: { modelName: 'local/m' } }, events, harness };
+  await app.register(apiRoutes, { prefix: '/api/v1', agent, configPath, restart: () => restarts.push(Date.now()) });
   await app.ready();
 });
 
@@ -83,7 +109,9 @@ test('a token is given for the owner\'s password, never while it is the default 
   assert.equal((await call('GET', '/status', undefined, '')).statusCode, 401);
   assert.equal((await call('POST', '/auth/token', { password: 'wrong', device: 'phone' }, '')).statusCode, 401);
   assert.equal((await call('POST', '/auth/token', { password: 'admin', device: 'phone' }, '')).statusCode, 403);
-  await new FileAuthStore().changePassword('a long owner password');
+  assert.throws(() => new OwnerPassword().set('short'), /at least 12/);
+  new OwnerPassword().set('a long owner password');
+  assert.equal((await call('POST', '/auth/token', { password: 'admin', device: 'phone' }, '')).statusCode, 401);
   const res = await call('POST', '/auth/token', { password: 'a long owner password', device: 'phone' }, '');
   assert.equal(res.statusCode, 201);
   token = res.json().token;
@@ -91,7 +119,7 @@ test('a token is given for the owner\'s password, never while it is the default 
   const status = (await call('GET', '/status')).json();
   assert.equal(status.harness, 'fake');
   assert.equal(status.model, 'local/m');
-  assert.deepEqual(status.modules.map((m: any) => m.name), ['database']);
+  assert.deepEqual(status.modules.map((m: any) => m.name), ['database', 'mail']);
 });
 
 test('a run requested over HTTP is queued, runs and is read back with its events and workspace', async () => {
@@ -147,13 +175,55 @@ test('a question of the agent is listed, streamed live and answered over HTTP', 
   assert.equal(unauthorized, 401);
 });
 
-test('config with secrets masked; skills written, read and removed', async () => {
+test('config read with secrets masked, written by section against its schema, the secrets kept', async () => {
   const { config } = (await call('GET', '/config')).json();
   assert.equal(config.ai.api_key, '***');
   assert.equal(config.mail.password, '***');
   assert.equal(config.mail.host, 'imap.example.com');
+  assert.equal(config.other.token, '***', 'a section with no schema: masked by key name');
   assert.deepEqual(maskSecrets({ bot_token: '', nested: [{ secret: 'x' }] }), { bot_token: '', nested: [{ secret: '***' }] });
 
+  const schema = (await call('GET', '/config/schema')).json().sections;
+  assert.deepEqual(schema.map((s: any) => s.section), ['ai', 'log', 'processing', 'runs', 'modules', 'mail']);
+  assert.equal(schema.find((s: any) => s.section === 'mail').module, 'mail');
+
+  const bad = await call('PUT', '/config/mail', { value: { host: '', port: 'x', user: 'me' } });
+  assert.equal(bad.statusCode, 400);
+  assert.equal(bad.json().errors.length, 3, bad.json().error);
+  assert.equal((await call('PUT', '/config/nothing', { value: {} })).statusCode, 404);
+  assert.equal((await call('PUT', '/config/mail', {})).statusCode, 400);
+
+  const saved = await call('PUT', '/config/mail', { value: { host: 'mail.example.com', port: 993, password: '***' } });
+  assert.deepEqual(saved.json(), { saved: true, restartRequired: true });
+  const file = yaml.load(fs.readFileSync(configPath, 'utf8'));
+  assert.deepEqual(file.mail, { host: 'mail.example.com', port: 993, password: 'pw' }, 'the masked password keeps the stored one');
+  assert.equal(file.ai.api_key, 'sk-secret', 'other sections untouched');
+
+  assert.equal((await call('PUT', '/config/runs', { value: { max_parallel: 0 } })).statusCode, 400);
+  assert.equal((await call('PUT', '/config/runs', { value: { max_parallel: 2 } })).statusCode, 200);
+  assert.equal((await call('PUT', '/config/ai', { value: { ...file.ai, api_key: '***', engine: 'other' } })).statusCode, 400);
+  assert.equal((await call('PUT', '/config/modules', { value: ['@duckpage/famulus-email'] })).statusCode, 200);
+  assert.deepEqual(yaml.load(fs.readFileSync(configPath, 'utf8')).modules, ['@duckpage/famulus-email']);
+  assert.equal((await call('PUT', '/config/modules', { value: null })).statusCode, 200);
+  assert.equal('modules' in yaml.load(fs.readFileSync(configPath, 'utf8')), false);
+
+  assert.deepEqual((await call('POST', '/restart')).json(), { restarting: true });
+  assert.equal(restarts.length, 1);
+});
+
+test('a module action: listed, its input validated, its result or its error returned', async () => {
+  const mail = (await call('GET', '/modules')).json().modules.find((m: any) => m.name === 'mail');
+  assert.deepEqual([mail.health.state, mail.configSection, mail.actions.map((a: any) => a.name)], ['ok', 'mail', ['check']]);
+  assert.equal((await call('POST', '/modules/mail/actions/check', { input: {} })).statusCode, 400);
+  const res = await call('POST', '/modules/mail/actions/check', { input: { folder: 'INBOX' } });
+  assert.deepEqual(res.json().result, { folder: 'INBOX', host: 'mail.example.com', password: 'pw' });
+  const failed = await call('POST', '/modules/mail/actions/check', { input: { folder: 'broken' } });
+  assert.deepEqual([failed.statusCode, failed.json().error], [422, 'no such folder']);
+  assert.equal((await call('POST', '/modules/mail/actions/nope', {})).statusCode, 404);
+  assert.equal((await call('POST', '/modules/nope/actions/check', {})).statusCode, 404);
+});
+
+test('skills written, read and removed', async () => {
   const content = '---\nname: quotes\ndescription: How to write a quote.\n---\n\nUse the price list.\n';
   assert.equal((await call('PUT', '/skills/quotes', { content: 'no front matter' })).statusCode, 400);
   assert.equal((await call('PUT', '/skills/quotes', { content })).statusCode, 200);

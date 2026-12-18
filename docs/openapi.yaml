@@ -6,6 +6,10 @@ info:
     The API of a Famulus agent, for the app, the CLI and later device nodes (#20). JSON over HTTP under /api/v1 on the
     agent's server (port 3000 in the image). Every route needs a device token (`Authorization: Bearer <token>`)
     except POST /auth/token. Errors are `{ "error": "<message>" }` with the HTTP status.
+
+    Config sections (the core's and the modules') are described by JSON Schema (draft 2020-12): a client builds its
+    forms from GET /config/schema. Secrets carry `writeOnly: true`: they read as "***", and "***" written back keeps
+    the stored value.
 servers:
   - url: /api/v1
 security:
@@ -87,6 +91,30 @@ components:
         id: { type: string, description: The question's id }
         values: { type: array, items: { type: string }, description: Chosen option values }
         text: { type: string, description: Free text }
+    ConfigSection:
+      type: object
+      properties:
+        section: { type: string, description: 'The top-level key of the config file, e.g. mail' }
+        title: { type: string }
+        description: { type: [string, 'null'] }
+        module: { type: [string, 'null'], description: 'The module that declares it; null for the core' }
+        schema: { type: object, description: 'JSON Schema (draft 2020-12) of the section' }
+    Module:
+      type: object
+      properties:
+        name: { type: string }
+        description: { type: string }
+        health: { type: object, properties: { state: { type: string, enum: [ok, error, unknown] }, message: { type: string } } }
+        configSection: { type: [string, 'null'], description: 'The config section it reads' }
+        actions:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { type: string }
+              title: { type: string }
+              description: { type: [string, 'null'] }
+              input: { type: [object, 'null'], description: "JSON Schema of the action's input" }
     DeviceToken:
       type: object
       properties:
@@ -133,6 +161,11 @@ paths:
       summary: Version, harness and model, modules with their health, runs by status, open requests, cloud consult
       responses:
         '200': { description: OK }
+  /model:
+    get:
+      summary: "The model server and model; with Malleus, the model's state (loaded, loading, unloaded, failed), context window, vision and reasoning"
+      responses:
+        '200': { description: '{ engine, baseUrl, modelId, info, error }' }
   /runs:
     get:
       summary: Runs, newest first
@@ -228,11 +261,56 @@ paths:
         - { name: access_token, in: query, schema: { type: string } }
       responses:
         '200': { description: The stream, content: { text/event-stream: {} } }
+  /modules:
+    get:
+      summary: The loaded modules, with their health, config section and actions
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { modules: { type: array, items: { $ref: '#/components/schemas/Module' } } } } } } }
+  /modules/{name}/actions/{action}:
+    post:
+      summary: "Runs a module's action"
+      parameters:
+        - { name: name, in: path, required: true, schema: { type: string } }
+        - { name: action, in: path, required: true, schema: { type: string } }
+      requestBody:
+        content:
+          application/json:
+            schema: { type: object, properties: { input: { description: "Validated against the action's input schema" } } }
+      responses:
+        '200': { description: 'The result: { result }' }
+        '400': { description: Invalid input }
+        '404': { description: No such module or action }
+        '422': { description: 'The action failed: { error }' }
   /config:
     get:
       summary: The configuration, secrets masked
       responses:
         '200': { description: OK }
+  /config/schema:
+    get:
+      summary: Every config section with its JSON Schema
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { sections: { type: array, items: { $ref: '#/components/schemas/ConfigSection' } } } } } } }
+  /config/{section}:
+    put:
+      summary: Writes one section of the config file, validated against its schema; it applies after a restart
+      description: The other sections are untouched; comments in the file are not kept. A null value removes the section.
+      parameters:
+        - { name: section, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [value], properties: { value: { description: 'The whole section, or null' } } }
+      responses:
+        '200': { description: 'Saved: { saved: true, restartRequired: true }' }
+        '400': { description: 'Invalid: { error, errors }, one message per problem' }
+        '404': { description: No core section and no loaded module declares it }
+  /restart:
+    post:
+      summary: Restarts the agent after the answer (in a container, its restart policy starts it again)
+      responses:
+        '200': { description: Restarting }
   /skills:
     get:
       summary: "The owner's skills (SKILLS_DIR)"

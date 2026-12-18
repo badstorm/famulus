@@ -27,16 +27,8 @@ own license; their license texts ship inside the image with the packages (`/usr/
 | docx | MIT |
 | mammoth | BSD-2-Clause |
 
-## Web UI (served from the image, no CDN)
-
-| Component | License |
-|---|---|
-| Bootstrap 5.3.3 | MIT |
-| Bootstrap Icons 1.11.3 | MIT |
-| htmx 2.0.3 | 0BSD |
-
 ## Node dependencies
 
-The npm dependencies in `package-lock.json` (Fastify, imapflow, mailparser, nodemailer, pg, winston, nunjucks and
-their transitive dependencies) are under permissive licenses: MIT, Apache-2.0, BSD-2/3-Clause, ISC, BlueOak-1.0.0,
+The npm dependencies in `package-lock.json` (Fastify, ajv, better-sqlite3, drizzle-orm, winston and their
+transitive dependencies) are under permissive licenses: MIT, Apache-2.0, BSD-2/3-Clause, ISC, BlueOak-1.0.0,
 0BSD, MIT-0, Unlicense, and `(MIT OR EUPL-1.1+)` taken as MIT. To list them: `npx license-checker --production`.

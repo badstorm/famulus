@@ -157,10 +157,9 @@ export function initProject(dir: string, opts: InitOptions): void {
     scripts: {
       build: 'famulus build',
       start: 'famulus run -c config/config.yaml',
-      webui: 'famulus webui -c config/config.yaml',
       image: `podman build --format docker -t ${name} .`,
     },
-    famulus: { modules: [], skills: 'skills', views: 'views', static: 'static' },
+    famulus: { modules: [], skills: 'skills' },
     dependencies: {},
     devDependencies: {},
   };
@@ -193,16 +192,8 @@ export function initProject(dir: string, opts: InitOptions): void {
   write(path.join(projectDir, 'config', 'config.yaml'),
     example.replace(/# Famulus configuration\.[^\n]*\n/, `# ${name}: Famulus configuration.\n`) +
     (sections.length ? '\n' + sections.join('\n') : ''));
-  const brandingSrc = [path.join(CORE_ROOT, 'dist', 'webui', 'branding.yaml'), path.join(CORE_ROOT, 'src', 'webui', 'branding.yaml')]
-    .find((f) => fs.existsSync(f));
-  if (brandingSrc) {
-    write(path.join(projectDir, 'branding.yaml'),
-      fs.readFileSync(brandingSrc, 'utf8').replace(/app_name: "Famulus"/, `app_name: "${name}"`));
-  }
   write(path.join(projectDir, 'modules', '.gitkeep'), '');
   write(path.join(projectDir, 'vendor', '.gitkeep'), '');
-  write(path.join(projectDir, 'views', '.gitkeep'), '');
-  write(path.join(projectDir, 'static', '.gitkeep'), '');
   newSkill(projectDir, `${name}-workflow`, `What ${name} does and how: read it before working on a request.`);
   write(path.join(projectDir, 'Containerfile'), containerfile(name));
   write(path.join(projectDir, '.containerignore'), 'node_modules\n**/node_modules\n**/dist\n.git\n');
@@ -227,7 +218,7 @@ export function newModule(projectDir: string, rawName: string): void {
     version: '0.1.0',
     private: true,
     main: 'dist/index.js',
-    famulus: { module: 'dist/index.js', skills: 'skills', views: 'views', tools: 'tools' },
+    famulus: { module: 'dist/index.js', skills: 'skills', tools: 'tools' },
   }, null, 2) + '\n');
   write(path.join(dir, 'tsconfig.json'), JSON.stringify({
     compilerOptions: {
@@ -238,7 +229,6 @@ export function newModule(projectDir: string, rawName: string): void {
   }, null, 2) + '\n');
   write(path.join(dir, 'src', 'index.ts'), moduleSource(id, cls));
   write(path.join(dir, 'skills', '.gitkeep'), '');
-  write(path.join(dir, 'views', '.gitkeep'), '');
   write(path.join(dir, 'tools', '.gitkeep'), '');
   const pkg = readPkg(projectDir);
   addToModuleList(pkg, `./modules/${name}`);
@@ -299,7 +289,7 @@ export function buildProject(projectDir: string): void {
 }
 
 function containerfile(name: string): string {
-  return `# ${name}: the Famulus image plus this project's modules, skills, views and branding.
+  return `# ${name}: the Famulus image plus this project's modules and skills.
 # Build: podman build --format docker -t ${name} .
 # FAMULUS_IMAGE: the core image, at the core version this project was created with. A core built from source:
 #   podman build --format docker --build-arg FAMULUS_IMAGE=localhost/famulus -t ${name} .
@@ -330,8 +320,6 @@ A [Famulus](https://github.com/duckpage/famulus) agent.
 | \`config/config.yaml\` | the configuration (seeded into \`/data/config\` on the container's first start) |
 | \`modules/\` | this project's own modules (\`npx famulus new module <name>\`) |
 | \`skills/\` | skills for the agent (\`npx famulus new skill <name>\`) |
-| \`views/\`, \`static/\` | Web UI templates and assets (\`/static/modules/project/...\`) |
-| \`branding.yaml\` | name, logo and colours of the Web UI |
 | \`vendor/\` | local checkouts packed by \`--core-from\` and \`--modules-from\` |
 
 Modules: ${modules.length ? modules.map((m) => `\`${m}\``).join(', ') : 'none yet'}.
@@ -355,7 +343,7 @@ podman run -d -p 127.0.0.1:3000:3000 -v ./data:/data:Z,U -v ./projects:/projects
 
 function moduleSource(id: string, cls: string): string {
   return `// ${id}: a module of this project. It starts when config.yaml has a "${id}:" section.
-import { BaseModule, logger, type ConfigTab, type ModuleContext } from '@duckpage/famulus';
+import { BaseModule, logger, type ModuleAction, type ModuleConfigSection, type ModuleContext } from '@duckpage/famulus';
 
 export class ${cls} extends BaseModule {
   name = '${id}';
@@ -364,13 +352,27 @@ export class ${cls} extends BaseModule {
   // Modules that must be loaded first, e.g. ['imap'].
   dependsOn: string[] = [];
 
-  configTabs: ConfigTab[] = [{
-    id: '${id}',
-    label: '${cls.replace(/Module$/, '')}',
+  // The "${id}:" section of config.yaml, for the CLI and the app: secrets get writeOnly: true.
+  configSection: ModuleConfigSection = {
     section: '${id}',
-    optional: true,
-    fields: [{ key: 'enabled', label: 'Enabled', type: 'checkbox', default: true }],
-  }];
+    title: '${cls.replace(/Module$/, '')}',
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        enabled: { type: 'boolean', title: 'Enabled', default: true },
+      },
+    },
+  };
+
+  // What the owner can do besides config: famulus module action ${id} <name>, or POST /api/v1/modules/${id}/actions/<name>.
+  actions: Record<string, ModuleAction> = {
+    check: {
+      title: 'Check',
+      description: 'Says whether the module is ready',
+      run: (_input, { config }) => ({ ready: !!config }),
+    },
+  };
 
   // Handlers of pipelines run by other modules, e.g. 'email.received' (with @duckpage/famulus-email).
   hooks = {};

@@ -81,18 +81,6 @@ test('a 0.1 database (PGlite) is left alone and the agent starts on SQLite', asy
   }
 });
 
-test('the Web UI keeps its password and sessions in files', async () => {
-  const { createWebUiServer } = require('../dist/webui');
-  const server = await createWebUiServer({});
-  const app = server.getApp();
-  try {
-    const login = await app.inject({ method: 'POST', url: '/login', payload: { password: 'admin' } });
-    assert.ok([302, 303].includes(login.statusCode), `login answered ${login.statusCode}`);
-  } finally {
-    await app.close();
-  }
-});
-
 test('a config without processing still has one', () => {
   const file = path.join(dataDir, 'config.yaml');
   fs.writeFileSync(file, 'ai:\n  default_system_prompt: "x"\n');

@@ -12,8 +12,8 @@ work. Any OpenAI-compatible server (llama.cpp, vLLM, Ollama) works too.
 
 - **Local by design.** The default engine is a local one. The image makes no outbound connection you did not
   configure: no telemetry, no update checks, no runtime downloads (see [Network](network.md)).
-- **Built for Malleus.** Malleus is the default engine: the Web UI shows whether its model is loaded and reads
-  the model's context window and reasoning switch from it ([Malleus](malleus.md)).
+- **Built for Malleus.** Malleus is the default engine: the API (`GET /api/v1/model`) shows whether its model is loaded
+  and reads the model's context window and reasoning switch from it ([Malleus](malleus.md)).
 - **One container, one agent.** Install it in minutes, then run one instance per team or mailbox. Many agents
   share one engine.
 - **A small core, modules for the rest.** Every integration is a module, and so is whatever makes an agent yours.
@@ -24,7 +24,7 @@ work. Any OpenAI-compatible server (llama.cpp, vLLM, Ollama) works too.
 ```
 engine (Malleus, or any OpenAI-compatible server) → agent harness (pi) → runs in workspaces
                                    ↑
- Famulus core: agent loop · runs, workspaces and memory · owner requests · skills · Web UI · CLI
+ Famulus core: agent loop · runs, workspaces and memory · owner requests · skills · client API · CLI
  modules:      the agent harness · triggers (mailbox, webhooks, chat…) · connectors and tools for the agent · pages and settings
 ```
 

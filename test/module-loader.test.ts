@@ -34,3 +34,23 @@ test('a dependency cycle does not loop', () => {
   const m = (name: string, dependsOn: string[]) => ({ name, dependsOn }) as any;
   assert.equal(orderByDependencies([m('a', ['b']), m('b', ['a'])]).length, 2);
 });
+
+test('a module written for the Web UI is not loaded; one with a config section and actions is', () => {
+  const { loadModuleSources } = require('../dist/core/module-loader');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'famulus-legacy-'));
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name: 'legacy-pack', main: 'index.js' }));
+  fs.writeFileSync(path.join(dir, 'index.js'), `module.exports.MODULES = [
+    { name: 'old', setup() {}, configTabs: [{ id: 'old', section: 'old', fields: [] }] },
+    { name: 'pages', setup() {}, webui() {} },
+    { name: 'fresh', setup() {}, configSection: { section: 'fresh', title: 'Fresh', schema: { type: 'object' } }, actions: {} },
+  ];`);
+  const process_cwd = process.cwd();
+  process.chdir(dir);
+  try {
+    const names = loadModuleSources({ modules: [dir] }).flatMap((s: any) => s.modules.map((m: any) => m.name));
+    assert.ok(names.includes('fresh'));
+    assert.ok(!names.includes('old') && !names.includes('pages'), names.join(','));
+  } finally {
+    process.chdir(process_cwd);
+  }
+});

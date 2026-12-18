@@ -1,6 +1,6 @@
 # Using it with Malleus
 
-The AI tab of the Web UI starts on [Malleus](https://github.com/duckpage/malleus): `http://malleus:8090/v1`,
+The `ai` section starts on [Malleus](https://github.com/duckpage/malleus): `http://malleus:8090/v1`,
 provider `malleus`, the model picked from its `/v1/models`. The status bar then shows the model as loaded, loading,
 unloaded or failed, and a button reads the context window, vision and the reasoning switch from Malleus' `/models`
 and `/props`. Two things to know:

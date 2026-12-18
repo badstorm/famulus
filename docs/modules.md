@@ -3,7 +3,7 @@
 A module is a package whose `package.json` has a `famulus` field naming its entry and what it ships:
 
 ```json
-"famulus": { "module": "dist/index.js", "skills": "skills", "tools": "tools", "views": "views", "static": "static" }
+"famulus": { "module": "dist/index.js", "skills": "skills", "tools": "tools", "migrations": "drizzle" }
 ```
 
 The entry exports `MODULE` (or `MODULES`): instances of a class extending `BaseModule` from `@duckpage/famulus`, a
@@ -17,12 +17,54 @@ peer dependency that always resolves to the running core.
 | `setup(config, ctx)`, `poll()`, `teardown()` | life cycle; `ctx` has the modules, the event bus, `runPipeline`, the database (`ctx.db`) and the [runs](#runs) (`ctx.runs`, `ctx.workspaces`, `ctx.conversations`, `ctx.owner`); `poll()` runs at every tick of the agent loop |
 | `hooks` | handlers of named pipelines, e.g. `email.received`, with an optional priority |
 | `sessionEnv(config)` | variables for the agent's sessions and tools, set in the agent's environment at start |
-| `configTabs` | a tab in `/config`: declared fields, or the module's own template with `save()` |
-| `webui(app, ctx)`, `publicRoutes(app, ctx)`, `navItems` | Web UI pages behind login, webhooks, menu entries |
-| `statusLabel`, `getHealthStatus()` | an item in the status bar |
+| `configSection` | the module's section of the config file, described with JSON Schema ([below](#config-and-actions)) |
+| `actions` | what the owner can do with the module besides config ([below](#config-and-actions)) |
+| `publicRoutes(app, ctx)` | webhooks on the agent's server, with no device token: check the caller yourself |
+| `statusLabel`, `getHealthStatus()` | the module's health in `GET /api/v1/status` and `/modules` |
 
-Skills go to every agent project, tools are linked into `/app/tools`, views join the Web UI templates and static
-files are served under `/static/modules/<name>/`. `famulus new module` starts one with all of this in place.
+Skills go to every agent project and tools are linked into `/app/tools`. `famulus new module` starts one with all of
+this in place.
+
+## Config and actions
+
+Famulus has no pages: the [client API](api.md), the CLI and the Famulus app are its interfaces. A module does not
+ship screens, it describes what it needs and every client renders it.
+
+```ts
+configSection: ModuleConfigSection = {
+  section: 'mail',                       // the top-level key of config.yaml
+  title: 'Email',
+  schema: {                              // JSON Schema, draft 2020-12
+    type: 'object',
+    required: ['host', 'user'],
+    additionalProperties: false,
+    properties: {
+      host: { type: 'string', title: 'IMAP server' },
+      port: { type: 'integer', title: 'Port', default: 993 },
+      user: { type: 'string', title: 'User' },
+      password: { type: 'string', title: 'Password', writeOnly: true },   // a secret
+    },
+  },
+};
+
+actions: Record<string, ModuleAction> = {
+  check: {
+    title: 'Check the mailbox',
+    input: { type: 'object', properties: { folder: { type: 'string', default: 'INBOX' } } },
+    run: async (input, { config }) => ({ messages: await countMessages(config, input.folder) }),
+  },
+};
+```
+
+- `GET /api/v1/config/schema` lists the core's sections and every loaded module's; `PUT /api/v1/config/<section>`
+  validates the section against its schema and writes it to the file. It applies after a restart.
+- Secrets carry `writeOnly: true`: they read as `***`, and `***` written back keeps the stored value. Titles,
+  descriptions, `default`, `enum` and `examples` are what a client shows; `x-widget: textarea` asks for a long text.
+- An action's `input` is validated before `run(input, { config, modules })`, where `config` is the module's section
+  as in the file. The result goes back as JSON; a thrown error is shown to the owner.
+  `POST /api/v1/modules/<name>/actions/<action>` runs it.
+- A module that still declares `webui`, `navItems` or `configTabs`, from the Web UI of 0.2, is not loaded: the log
+  names the new contract.
 
 ## Tables of a module
 

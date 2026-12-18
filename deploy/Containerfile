@@ -36,7 +36,8 @@ COPY --chown=app:app tools ./tools
 COPY --chown=app:app skills ./skills-default
 COPY --chown=app:app config/config.example.yaml ./config/config.example.yaml
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x tools/*.js /usr/local/bin/entrypoint.sh \
+RUN chmod +x tools/*.js dist/index.js /usr/local/bin/entrypoint.sh \
+    && ln -s /app/dist/index.js /usr/local/bin/famulus \
     && mkdir -p /data /projects && chown -R app:app /data /projects /app/tools
 
 USER app
@@ -47,7 +48,6 @@ ENV HOME=/home/app \
     AGENT_DATA_DIR=/data/agent \
     SKILLS_DIR=/data/skills \
     TOOLS_DIR=/app/tools \
-    BRANDING_PATH=/data/config/branding.yaml \
     XDG_CONFIG_HOME=/data/config \
     TESSDATA_DIR=/app/tessdata \
     PI_OFFLINE=1 \

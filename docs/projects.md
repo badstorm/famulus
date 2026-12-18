@@ -10,14 +10,13 @@ grows it:
 | `famulus new skill <name>` | `skills/<name>/SKILL.md` ([Agent Skills](https://agentskills.io)) |
 | `famulus add <package or path>` | installs a module and lists it |
 | `famulus build` | compiles the project's modules |
-| `famulus run -c config/config.yaml` | the agent and the Web UI (`famulus webui` for the Web UI alone) |
+| `famulus run -c config/config.yaml` | the agent and its server: the [client API](api.md) and the modules' webhooks |
 
 ```
 package.json         famulus.modules: ["@duckpage/famulus-email", "@duckpage/famulus-odoo", "./modules/orders"]
 config/config.yaml   seeded into /data/config on the container's first start
 modules/<name>/      your modules
 skills/              skills for the agent; with the modules' skills, copied into every agent project
-views/, static/      Web UI templates and assets; branding.yaml: name, logo, colours
 Containerfile        FROM the core image, adds the project in /app/project
 ```
 

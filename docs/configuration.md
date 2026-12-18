@@ -2,7 +2,8 @@
 
 The configuration is one YAML file: in the container `/data/config/config.yaml`, seeded on the first start from
 the project's `config/config.yaml` (or from [config/config.example.yaml](../config/config.example.yaml), which
-documents every key of the core). The Web UI edits it at `/config`; restart after a change.
+documents every key of the core). The CLI and the [client API](api.md) edit it one section at a time, validated against the section's schema
+(`GET /api/v1/config/schema`); restart after a change.
 
 | section | what it sets |
 |---|---|
@@ -11,7 +12,6 @@ documents every key of the core). The Web UI edits it at `/config`; restart afte
 | `processing` | the poll interval of the agent loop (`POLL_INTERVAL_SECONDS`) |
 | `runs` | [runs](modules.md#runs): `max_parallel` (1), `idle_timeout_minutes` (90, 0 = never), `ask_timeout_minutes` (60, 0 = no limit); [memory](modules.md#memory): `conversation_summaries` (true), `search_all_workspaces` (false) |
 | `workspaces_dir` | where the workspaces' folders go (default `/data/workspaces`) |
-| `webui` | the Web UI |
 | `log` | the log level |
 | any other | a module's section (`mail`, `chat`, ...): see the module's documentation |
 
@@ -19,13 +19,12 @@ documents every key of the core). The Web UI edits it at `/config`; restart afte
 
 | Variable | What it does |
 |---|---|
-| `WEBUI_SESSION_SECRET` | secret for the session cookies; if unset, a random one is created once in `/data/webui/session_secret` |
 | `OPENAI_API_KEY` | key for the model server, when it asks for one |
 | `CLOUD_API_KEY` | key for the cloud consult model (`ai.cloud`), instead of writing it in the config |
-| `DATA_DIR` | the data directory (`/data` in the image): config, the database `famulus.db`, Web UI login |
+| `DATA_DIR` | the data directory (`/data` in the image): config, the database `famulus.db`, the owner's password (`owner/password.json`) |
 | `FAMULUS_PROJECT_DIR` | the project whose `package.json` lists the modules (`/app/project` in a project image) |
-| `SKILLS_DIR`, `TOOLS_DIR`, `BRANDING_PATH` | the user's skills (editable from the Web UI), the agent's tools, the branding file |
-| `AGENT_MODULES_DIR`, `AGENT_VIEWS_DIR` | directories scanned for modules and views written before packages |
+| `SKILLS_DIR`, `TOOLS_DIR` | the owner's skills (editable through the API), the agent's tools |
+| `AGENT_MODULES_DIR` | a directory scanned for modules written before packages |
 
 Modules read their own variables (e.g. `MAIL_PASSWORD`): see each module's documentation.
 

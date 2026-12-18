@@ -37,7 +37,7 @@ One label for **where**, one (optional) for **how it ends**; never more than thr
 | `agent` | the agent loop, the module contract and loader, tasks, queue and locks, the CLI |
 | `modules` | the catalog of official modules, and what a module needs from the core |
 | `skills` | bundled skills and the skill mechanism |
-| `webui` | the Web UI |
+| `webui` | the agent's server: `/health`, the client API, the modules' webhooks (the label of the old Web UI) |
 | `local-ai` | the engine connection, Malleus integration, outbound connections |
 | `deploy` | the image, quadlet, compose |
 | `chore` | maintenance, dependencies, the build |
@@ -63,7 +63,7 @@ GitHub's defaults (`bug`, `enhancement`, `question`, …) go **on top of** an ar
 
 ```
 test/            tests, run against the built dist/ (npm test)
-src/             TypeScript sources: agent core, module loader, CLI, Web UI
+src/             TypeScript sources: agent core, module loader, CLI, client API
 tools/           CLI tools the agent runs (PDF, OCR, Word, Excel); modules add theirs at start
 skills/          bundled skills (Agent Skills format)
 config/          config.example.yaml
@@ -75,7 +75,7 @@ Every integration is a **module**, each in its own repository (the official ones
 `famulus-odoo`, `famulus-chat`). The core knows no domain: if a change needs the core to know
 about one, it belongs in a module or in a generic extension point.
 
-`src/` holds **only source files** (and the Web UI views and assets): no notes, no data.
+`src/` holds **only source files**: no notes, no data.
 
 ## Code style
 
