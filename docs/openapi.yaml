@@ -59,6 +59,34 @@ components:
         createdAt: { type: string, format: date-time }
         startedAt: { type: [string, 'null'], format: date-time }
         finishedAt: { type: [string, 'null'], format: date-time }
+    RunSummary:
+      type: object
+      description: 'A run on one line (GET /runs?view=summary, and the summary of run.queued, run.started, run.finished)'
+      properties:
+        id: { type: integer }
+        status: { type: string, enum: [queued, running, waiting_owner, done, error, interrupted] }
+        origin: { type: string }
+        originLabel: { type: string, description: 'The title of the origin module''s section, "App" for the API' }
+        title: { type: [string, 'null'] }
+        request: { type: string, description: 'The start of the prompt, on one line (200 characters)' }
+        answer: { type: string, description: 'The start of the answer, on one line (200 characters)' }
+        error: { type: [string, 'null'] }
+        requester: { type: [string, 'null'] }
+        workspace: { type: object, properties: { id: { type: integer }, key: { type: string }, name: { type: string } } }
+        parentRunId: { type: [integer, 'null'] }
+        openRequests: { type: integer, description: "The owner's requests of this run still open" }
+        decision:
+          type: [object, 'null']
+          description: "The run's latest decided approval"
+          properties:
+            action: { type: string }
+            approved: { type: boolean }
+            status: { type: string, enum: [answered, skipped, expired, cancelled] }
+            note: { type: [string, 'null'] }
+            at: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: [string, 'null'], format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
     OwnerRequest:
       type: object
       properties:
@@ -172,15 +200,17 @@ paths:
         '200': { description: '{ engine, baseUrl, modelId, info, error }' }
   /runs:
     get:
-      summary: Runs, newest first
+      summary: Runs, newest first; with view=summary, one light row each
       parameters:
         - { name: status, in: query, schema: { type: string } }
-        - { name: origin, in: query, schema: { type: string } }
+        - { name: origin, in: query, schema: { type: string }, description: 'One origin, or several comma-separated' }
+        - { name: view, in: query, schema: { type: string, enum: [full, summary], default: full } }
         - { name: workspace, in: query, schema: { type: integer }, description: A workspace id }
         - { name: before, in: query, schema: { type: integer }, description: 'Only runs with a smaller id: the next page' }
         - { name: limit, in: query, schema: { type: integer, maximum: 500, default: 50 } }
       responses:
-        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { runs: { type: array, items: { $ref: '#/components/schemas/Run' } } } } } } }
+        '200': { description: 'OK: Run items, or RunSummary items with view=summary', content: { application/json: { schema: { type: object, properties: { runs: { type: array, items: { oneOf: [{ $ref: '#/components/schemas/Run' }, { $ref: '#/components/schemas/RunSummary' }] } } } } } } }
+        '400': { description: An unknown view }
     post:
       summary: Queues a run (origin api)
       requestBody:

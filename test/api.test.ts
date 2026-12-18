@@ -183,6 +183,39 @@ test('a question of the agent is listed, streamed live and answered over HTTP', 
   assert.equal(unauthorized, 401);
 });
 
+test('runs as summaries: the start of request and answer, open requests, the decision, a readable origin', async () => {
+  const id = await runs.request({ workspace: 'email:rossi', prompt: 'Reply to Rossi\n\nabout the **quote**', origin: 'mail', title: 'Quote' });
+  await runs.wait(id);
+  const pending = runs.owner.approve(id, { key: 'reply', action: 'Send the reply to Rossi' });
+  let row: any;
+  for (let i = 0; i < 100 && !row?.openRequests; i++) {
+    row = (await call('GET', '/runs?view=summary&origin=mail')).json().runs[0];
+    if (!row?.openRequests) await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.deepEqual([row.id, row.openRequests, row.decision], [id, 1, null]);
+  const request = (await call('GET', '/requests')).json().requests.find((r: any) => r.run.id === id);
+  await call('POST', `/requests/${request.id}/answer`, { answers: [{ id: 'decision', values: ['approve'], text: 'go' }] });
+  assert.equal((await pending).approved, true);
+
+  const finished = new Promise<any>((resolve) => events.once('run.finished', resolve));
+  const { id: fromApi } = (await call('POST', '/runs', { workspace: 'api:notes', prompt: 'list the notes' })).json();
+  assert.equal((await finished).summary.id, fromApi, 'run.finished carries the summary');
+
+  const rows = (await call('GET', '/runs?view=summary&origin=mail,api&limit=10')).json().runs;
+  const api = rows.find((r: any) => r.id === fromApi);
+  const mail = rows.find((r: any) => r.id === id);
+  assert.equal(api.originLabel, 'App');
+  assert.equal(mail.originLabel, 'Email');
+  assert.equal(mail.request, 'Reply to Rossi about the quote');
+  assert.equal(mail.answer, 'Done: Reply to Rossi about the quote');
+  assert.equal(mail.workspace.key, 'email:rossi');
+  assert.equal(mail.openRequests, 0);
+  assert.deepEqual([mail.decision.action, mail.decision.approved, mail.decision.note], ['Send the reply to Rossi', true, 'go']);
+  assert.equal(mail.prompt, undefined, 'a summary is light');
+  assert.ok(rows.every((r: any) => ['mail', 'api'].includes(r.origin)));
+  assert.equal((await call('GET', '/runs?view=nope')).statusCode, 400);
+});
+
 test('config read with secrets masked, written by section against its schema, the secrets kept', async () => {
   const { config } = (await call('GET', '/config')).json();
   assert.equal(config.ai.api_key, '***');
