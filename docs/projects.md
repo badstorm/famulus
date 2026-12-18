@@ -5,7 +5,7 @@ grows it:
 
 | command | what it does |
 |---|---|
-| `famulus init <dir> -m email,odoo,chat` | a new project (`--core-from`, `--modules-from`: pack local checkouts into `vendor/`) |
+| `famulus init <dir> -m email,odoo,chat` | a new project, with the pi agent harness first (`--harness <package or none>` for another; `--core-from`, `--modules-from`: pack local checkouts into `vendor/`) |
 | `famulus new module <name>` | a TypeScript module in `modules/<name>`, listed in `famulus.modules` |
 | `famulus new skill <name>` | `skills/<name>/SKILL.md` ([Agent Skills](https://agentskills.io)) |
 | `famulus add <package or path>` | installs a module and lists it |

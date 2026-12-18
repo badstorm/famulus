@@ -22,14 +22,15 @@ work. Any OpenAI-compatible server (llama.cpp, vLLM, Ollama) works too.
 ## How it works
 
 ```
-engine (Malleus, or any OpenAI-compatible server) → agent (pi) → sessions (PI Web)
+engine (Malleus, or any OpenAI-compatible server) → agent harness (pi) → sessions (PI Web)
                                    ↑
  Famulus core: agent loop · task queue and locks · PI Web projects · skills · Web UI · CLI
- modules:      triggers (mailbox, webhooks, chat…) · connectors and tools for the agent · pages and settings
+ modules:      the agent harness · triggers (mailbox, webhooks, chat…) · connectors and tools for the agent · pages and settings
 ```
 
-The agent itself is [pi](https://pi.dev); its workspace and sessions are [PI Web](https://pi-web.dev). Famulus is
-the layer between them and the business. With the email module, for example, the full loop is:
+The agent loop is an *agent harness*, provided by a module: [pi](https://pi.dev), through
+[`@duckpage/famulus-pi`](https://github.com/duckpage/famulus-pi), is the one `famulus init` adds. Its workspace and
+sessions are [PI Web](https://pi-web.dev). Famulus is the layer between them and the business. With the email module, for example, the full loop is:
 
 1. a mail arrives in the configured IMAP mailbox;
 2. Famulus opens (or reuses) a PI Web project for the sender, with the email, its attachments, an `AGENTS.md`
@@ -46,6 +47,7 @@ When the local model is stuck, it can ask a cloud model how to reason about the 
 
 | package | what it adds |
 |---|---|
+| [`@duckpage/famulus-pi`](https://github.com/duckpage/famulus-pi) | the agent harness: prompts run as sessions of the [pi](https://pi.dev) coding agent |
 | [`@duckpage/famulus-email`](https://github.com/duckpage/famulus-email) | IMAP trigger, SMTP replies, the default email assistant, a base class for your own email handling |
 | [`@duckpage/famulus-odoo`](https://github.com/duckpage/famulus-odoo) | Odoo client, the `odoo.mjs` tool and the `odoo-formatting` skill for the agent, sender lookup in Odoo |
 | [`@duckpage/famulus-chat`](https://github.com/duckpage/famulus-chat) | chat with the owner on Telegram or Nextcloud Talk: notifications, commands, cloud consultations |

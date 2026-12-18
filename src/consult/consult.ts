@@ -2,7 +2,7 @@
 // question is generic, checked by a deterministic filter and by the local model before it is sent.
 import * as path from 'path';
 import { pathToFileURL } from 'url';
-import { getDynamicImport, resolveEsmEntry } from '../ai/pi-client';
+import { getDynamicImport, resolveEsmEntry } from '../utils/esm';
 import { ACTIVITY_REGISTRY } from '../activity';
 import { logger } from '../utils/logger';
 import { checkQuestion } from './guard';
@@ -206,7 +206,7 @@ export class ConsultService {
     return this.cloud!.baseUrl ? 'famulus-cloud' : this.cloud!.provider;
   }
 
-  // pi-ai is ESM-only: resolved from the core's node_modules, as the Pi client does.
+  // pi-ai is ESM-only: resolved from the core's node_modules.
   private async loadModels(): Promise<any> {
     if (this.models) return this.models;
     const dynamicImport = getDynamicImport();

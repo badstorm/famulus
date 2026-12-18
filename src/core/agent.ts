@@ -3,7 +3,8 @@ import { BaseAiClient } from '../types/ai';
 import { EventEmitter } from 'events';
 import { BaseModule, TaskRegistry, AiTask, ModuleContext, PipelineContext } from '../types/module';
 import { moduleInstances, orderByDependencies } from './module-loader';
-import { PiAiClient } from '../ai/pi-client';
+import { HarnessAiClient, NO_HARNESS } from '../ai/harness-client';
+import { AgentHarness } from '../types/harness';
 import { logger } from '../utils/logger';
 import { CONSULT } from '../consult/consult';
 
@@ -107,20 +108,13 @@ export class FamulusAgent {
   }
 
   private createAiClient(config: Config): BaseAiClient {
-    const systemPrompt = this.buildSystemPrompt();
-    logger.info(`Using AI provider: ${config.ai.provider} (model: ${config.ai.modelName || 'default'})`);
+    return new HarnessAiClient(config, () => this.harness, this.buildSystemPrompt());
+  }
 
-    switch (config.ai.provider) {
-      case 'pi':
-        return new PiAiClient(config, systemPrompt);
-      case 'qwen':
-        // Fallback: would implement Qwen client
-        throw new Error('Qwen provider not implemented in TypeScript version');
-      case 'mistral':
-        throw new Error('Mistral provider not implemented in TypeScript version');
-      default:
-        throw new Error(`Unknown AI provider: ${config.ai.provider}`);
-    }
+  /** The harness of a loaded module: the one whose id is `ai.provider`, else the only one. */
+  get harness(): AgentHarness | null {
+    const harnesses = Array.from(this.modules.values()).map((m) => m.harness).filter(Boolean) as AgentHarness[];
+    return harnesses.find((e) => e.id === this.config.ai.provider) || (harnesses.length === 1 ? harnesses[0] : null);
   }
 
   private buildSystemPrompt(): string {
@@ -140,6 +134,9 @@ export class FamulusAgent {
     await Promise.allSettled(this._setupPromises); // a failed setup already disabled its module
 
     logger.info(`Famulus running — active modules: ${Array.from(this.modules.keys())}`);
+    const harness = this.harness;
+    if (harness) logger.info(`Agent harness: ${harness.id} (model: ${this.config.ai.modelName || 'default'})`);
+    else logger.warning(NO_HARNESS);
     
     await this.tick();
     

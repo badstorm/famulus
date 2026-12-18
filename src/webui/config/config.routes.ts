@@ -131,7 +131,7 @@ function buildDataFromForm(existing: any, form: Record<string, string>) {
       engine: form.ai_engine === 'openai' ? 'openai' : 'malleus',
       api_key: form.ai_api_key || '',
       agent_dir: data.ai?.agent_dir || '',
-      // Riferimento usato da PiAiClient: "<Provider ID>/<Model ID>"
+      // Riferimento usato dall'harness pi: "<Provider ID>/<Model ID>"
       model_name: modelId ? `${providerId}/${modelId}` : '',
       openai_base_url: (form.ai_openai_base_url || '').trim(),
       openai_provider_id: providerId,

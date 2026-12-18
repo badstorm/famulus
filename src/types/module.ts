@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { BaseAiClient, AiResponse } from './ai';
 import { agentDataDir } from '../utils/data-path';
 import { WorkspaceRef } from './workspace';
+import type { AgentHarness } from './harness';
 
 /** What a task receives: the config and the AI client, plus whatever the trigger adds. */
 export interface TaskContext {
@@ -123,6 +124,8 @@ export interface BaseModule {
   publicRoutes?(app: FastifyInstance, ctx: WebUiContext): void | Promise<void>;
   /** Entries for the Web UI menu. */
   readonly navItems?: NavItem[];
+  /** The agent harness this module provides (see AgentHarness); the core runs every session through one. */
+  readonly harness?: AgentHarness;
 }
 
 export abstract class BaseModule {

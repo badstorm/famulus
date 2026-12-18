@@ -1,0 +1,84 @@
+// The AI client tasks receive (`ctx.ai`): one prompt, one session of the loaded agent harness.
+import * as fs from 'fs';
+import * as path from 'path';
+import { BaseAiClient, AiOptions, AiResponse } from '../types/ai';
+import { AgentHarness, HarnessModel } from '../types/harness';
+import { agentDataDir, dataDir } from '../utils/data-path';
+import { logger } from '../utils/logger';
+
+export const NO_HARNESS = 'No agent harness installed: add one to the project (famulus add @duckpage/famulus-pi)';
+
+export class HarnessAiClient extends BaseAiClient {
+  private ready: Promise<void> | null = null;
+
+  /** `harness` is resolved lazily: modules set up after the client is created. */
+  constructor(config: any, private readonly harness: () => AgentHarness | null, systemPrompt?: string) {
+    super(config, systemPrompt);
+  }
+
+  private async loaded(): Promise<AgentHarness> {
+    const harness = this.harness();
+    if (!harness) throw new Error(NO_HARNESS);
+    this.ready = this.ready || harness.initialize({
+      ai: this.config.ai,
+      systemPrompt: this.systemPrompt,
+      dataDir: path.join(agentDataDir(), 'harness', harness.id),
+    }).catch((exc) => {
+      this.ready = null; // a later call retries, e.g. once the model server is up
+      throw exc;
+    });
+    await this.ready;
+    return harness;
+  }
+
+  async analyze(prompt: string, options: AiOptions = {}): Promise<AiResponse> {
+    const harness = await this.loaded();
+    const cwd = options.cwd || `${agentDataDir()}/output`;
+    fs.mkdirSync(cwd, { recursive: true });
+    logger.info(`Calling the agent (${harness.id})`);
+    logger.debug(`Prompt length: ${prompt.length} characters`);
+
+    const session = await harness.openSession({ cwd });
+    let content: string;
+    try {
+      content = await session.prompt(prompt);
+    } finally {
+      await session.dispose().catch(() => {});
+    }
+    if (!content) {
+      throw new Error(`The agent (${harness.id}) returned an empty answer and no error: check the model server, the model and its key`);
+    }
+    if (options.saveTranscript !== false) this.saveTranscript(prompt, content, options.transcriptDir);
+    logger.info('AI analysis completed');
+    return { content, jsonData: this.extractJson(content) || null };
+  }
+
+  private saveTranscript(prompt: string, content: string, dir?: string): void {
+    try {
+      const transcriptDir = dir || path.join(dataDir(), 'logs/transcripts');
+      fs.mkdirSync(transcriptDir, { recursive: true });
+      const timestamp = new Date().toISOString().replace(/[:.]/g, '_');
+      fs.writeFileSync(path.join(transcriptDir, `transcript_${timestamp}.md`),
+        ['# Transcript', `_Generated: ${new Date().toISOString()}_`, '', '## Prompt', prompt, '', '## Response', content, ''].join('\n'),
+        'utf-8');
+    } catch (exc) {
+      logger.warn('Failed to write transcript:', exc);
+    }
+  }
+
+  async testConnection(): Promise<[boolean, string]> {
+    try {
+      return await (await this.loaded()).testConnection();
+    } catch (error: any) {
+      return [false, `Error: ${error?.message || error}`];
+    }
+  }
+
+  async listModels(): Promise<HarnessModel[]> {
+    try {
+      return await (await this.loaded()).listModels();
+    } catch {
+      return [];
+    }
+  }
+}

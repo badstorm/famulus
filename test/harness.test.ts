@@ -1,0 +1,91 @@
+// The core runs prompts through whichever harness a module provides, and says so when there is none.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+
+const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), 'famulus-harness-'));
+process.env.DATA_DIR = tmpData;
+
+const { HarnessAiClient, NO_HARNESS } = require('../dist/ai/harness-client');
+const { FamulusAgent } = require('../dist/core/agent');
+
+const ai = { provider: 'fake', modelName: 'local/model', apiKey: '', openaiBaseUrl: 'http://127.0.0.1:1/v1', openaiModelId: 'model' };
+const config = { ai: { ...ai, defaultSystemPrompt: 'You help.' }, extra: {} };
+
+// An harness that answers with a fixed text and records what it was asked.
+function fakeHarness(id = 'fake', answer = 'Done. ```json\n{"ok": true}\n```') {
+  const calls = { init: 0, prompts: [] as { cwd: string; text: string }[], disposed: 0, failInit: false };
+  const harness = {
+    id,
+    async initialize(ctx: any) {
+      calls.init++;
+      if (calls.failInit) throw new Error('model server down');
+      assert.equal(ctx.ai.modelName, 'local/model');
+      assert.match(ctx.systemPrompt, /You help\./);
+      assert.ok(ctx.dataDir.startsWith(tmpData));
+    },
+    async openSession(opts: any) {
+      return {
+        id: 's1',
+        prompt: async (text: string) => { calls.prompts.push({ cwd: opts.cwd, text }); return answer; },
+        subscribe: () => () => {},
+        abort: async () => {},
+        dispose: async () => { calls.disposed++; },
+      };
+    },
+    async testConnection(): Promise<[boolean, string]> { return [true, '1 model']; },
+    async listModels() { return [{ provider: 'local', id: 'model' }]; },
+  };
+  return { harness, calls };
+}
+
+test('a prompt runs in its own session, in the given directory, and its JSON is extracted', async () => {
+  const { harness, calls } = fakeHarness();
+  const client = new HarnessAiClient(config, () => harness, 'You help.');
+  const cwd = path.join(tmpData, 'work');
+  const res = await client.analyze('Do it', { cwd, saveTranscript: false });
+  assert.equal(res.jsonData, '{"ok": true}');
+  assert.deepEqual(calls.prompts, [{ cwd, text: 'Do it' }]);
+  assert.equal(calls.disposed, 1);
+  await client.analyze('Again', { cwd, saveTranscript: false });
+  assert.equal(calls.init, 1);
+});
+
+test('a failed initialization is retried on the next call', async () => {
+  const { harness, calls } = fakeHarness();
+  calls.failInit = true;
+  const client = new HarnessAiClient(config, () => harness, 'You help.');
+  assert.deepEqual(await client.testConnection(), [false, 'Error: model server down']);
+  calls.failInit = false;
+  assert.deepEqual(await client.testConnection(), [true, '1 model']);
+  assert.equal(calls.init, 2);
+});
+
+test('an empty answer is an error', async () => {
+  const { harness } = fakeHarness('fake', '');
+  const client = new HarnessAiClient(config, () => harness, 'You help.');
+  await assert.rejects(client.analyze('Do it', { saveTranscript: false }), /empty answer/);
+});
+
+test('without a harness the client names the package to add', async () => {
+  const client = new HarnessAiClient(config, () => null, 'You help.');
+  await assert.rejects(client.analyze('Do it'), (err: Error) => err.message === NO_HARNESS);
+  const [ok, detail] = await client.testConnection();
+  assert.equal(ok, false);
+  assert.match(detail, /famulus-pi/);
+});
+
+test('the agent picks the harness named by ai.provider, or the only one', () => {
+  const agent = new FamulusAgent(config);
+  const mod = (name: string, harness: any) => ({ name, harness }) as any;
+  const a = fakeHarness('fake').harness;
+  const b = fakeHarness('other').harness;
+  agent.modules = new Map([['b', mod('b', b)]]);
+  assert.equal(agent.harness, b);
+  agent.modules = new Map([['b', mod('b', b)], ['a', mod('a', a)]]);
+  assert.equal(agent.harness, a);
+  agent.config = { ...config, ai: { ...config.ai, provider: 'pi' } };
+  assert.equal(agent.harness, null);
+});
