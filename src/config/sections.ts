@@ -136,10 +136,27 @@ export const CORE_SECTIONS: ModuleConfigSection[] = [
   },
 ];
 
+/** The ai section with the harness modules loaded as the choices of ai.provider (the id, e.g. pi). */
+function withHarnessChoices(sections: ModuleConfigSection[], modules: BaseModule[]): ModuleConfigSection[] {
+  const harnesses = [...new Set(modules.map((m: any) => m?.harness?.id).filter((id: any): id is string => typeof id === 'string' && id.length > 0))];
+  if (!harnesses.length) return sections;
+  return sections.map((section) => {
+    if (section.section !== 'ai') return section;
+    const properties = section.schema.properties;
+    const provider = properties?.provider;
+    if (!properties || !provider) return section;
+    return {
+      ...section,
+      schema: { ...section.schema, properties: { ...properties, provider: { ...provider, enum: harnesses } } },
+    };
+  });
+}
+
 /** The core's sections, then each module's (first declaration of a section wins). */
 export function configSections(modules: Iterable<BaseModule>): (ModuleConfigSection & { module?: string })[] {
-  const out: (ModuleConfigSection & { module?: string })[] = [...CORE_SECTIONS];
-  for (const m of modules) {
+  const list = Array.from(modules);
+  const out: (ModuleConfigSection & { module?: string })[] = [...withHarnessChoices(CORE_SECTIONS, list)];
+  for (const m of list) {
     const own = m.configSection;
     if (own?.section && own.schema && !out.some((s) => s.section === own.section)) out.push({ ...own, module: m.name });
   }

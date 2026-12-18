@@ -123,3 +123,17 @@ test("the system prompt is the owner's, then the core's work rules and the activ
   assert.doesNotMatch(prompt, /npx install/);
   assert.match(prompt, /## Active modules\n- database: /);
 });
+
+test('configSections offers the harness modules as the choices of ai.provider', () => {
+  const { configSections } = require('../dist/config/sections');
+  const { harness: a } = fakeHarness('pi');
+  const { harness: b } = fakeHarness('other');
+  const mod = (name: string, harness: any) => ({ name, harness }) as any;
+  const withOne = configSections([mod('pi', a)] as any);
+  assert.deepEqual(withOne.find((s: any) => s.section === 'ai').schema.properties.provider.enum, ['pi']);
+  const withTwo = configSections([mod('pi', a), mod('other', b)] as any);
+  assert.deepEqual(withTwo.find((s: any) => s.section === 'ai').schema.properties.provider.enum, ['pi', 'other']);
+  const without = configSections([mod('mail', undefined)] as any);
+  assert.equal(without.find((s: any) => s.section === 'ai').schema.properties.provider.enum, undefined);
+  assert.equal(require('../dist/config/sections').CORE_SECTIONS.find((s: any) => s.section === 'ai').schema.properties.provider.enum, undefined, 'the static schema is not mutated');
+});
