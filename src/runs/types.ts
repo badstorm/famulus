@@ -79,6 +79,30 @@ export interface Run {
   finishedAt: Date | null;
 }
 
+/** A run on one line, for lists (an app's home and activity): what came in, how it ended, what waits. */
+export interface RunSummary {
+  id: number;
+  status: RunStatus;
+  origin: string;
+  /** A readable name for the origin (the module's section title, "App" for the API); set by the API. */
+  originLabel?: string;
+  title: string | null;
+  /** The start of the request and of the answer, on one line (200 characters). */
+  request: string;
+  answer: string;
+  error: string | null;
+  requester: string | null;
+  workspace: { id: number; key: string; name: string };
+  parentRunId: number | null;
+  /** The owner's requests of this run still open. */
+  openRequests: number;
+  /** The run's latest approval that was decided. */
+  decision: { action: string; approved: boolean; status: string; note: string | null; at: Date } | null;
+  createdAt: Date;
+  startedAt: Date | null;
+  finishedAt: Date | null;
+}
+
 export type RunFinishedHandler = (run: Run) => void | Promise<void>;
 
 export interface OwnerQuestionOption {

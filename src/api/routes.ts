@@ -16,6 +16,7 @@ import { loadSkillsFromDir, userSkillsDir } from '../utils/skills';
 import { logger } from '../utils/logger';
 import { DeviceTokens, type DeviceToken } from './tokens';
 import type { RunService } from '../runs/service';
+import type { RunSummary } from '../runs/types';
 
 export interface ApiOptions {
   /** The agent in this process: its runs, modules, config, harness and event bus. */
@@ -186,17 +187,27 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
 
   // --- runs ---
 
+  // A run's origin as people read it: the title of its module's section ("Chat", "Odoo"), "App" for the API.
+  const originLabel = (origin: string): string => {
+    if (origin === 'api') return 'App';
+    const m: any = agent.modules.get(origin);
+    return String(m?.configSection?.title || m?.title || origin);
+  };
+  const labelled = (summary: RunSummary): RunSummary => ({ ...summary, originLabel: originLabel(summary.origin) });
+
+  // ?view=summary: one light row per run (an app's home and activity). ?origin= takes several, comma-separated.
   app.get('/runs', async (request) => {
     const q: any = request.query || {};
-    return {
-      runs: await runs().list({
-        status: q.status || undefined,
-        origin: q.origin || undefined,
-        workspaceId: q.workspace ? intParam(q.workspace, 'workspace') : undefined,
-        before: q.before ? intParam(q.before, 'before') : undefined,
-        limit: q.limit ? intParam(q.limit, 'limit') : undefined,
-      }),
+    const filter = {
+      status: q.status || undefined,
+      origin: q.origin ? String(q.origin).split(',') : undefined,
+      workspaceId: q.workspace ? intParam(q.workspace, 'workspace') : undefined,
+      before: q.before ? intParam(q.before, 'before') : undefined,
+      limit: q.limit ? intParam(q.limit, 'limit') : undefined,
     };
+    if (q.view === 'summary') return { runs: (await runs().listSummaries(filter)).map(labelled) };
+    if (q.view && q.view !== 'full') throw bad('view is summary or full');
+    return { runs: await runs().list(filter) };
   });
 
   app.get('/runs/:id', async (request) => {
@@ -282,7 +293,8 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
     let seq = 0;
     const listeners = API_EVENTS.map((name) => {
       const listener = (payload: any) => {
-        res.write(`id: ${++seq}\nevent: ${name}\ndata: ${JSON.stringify(payload)}\n\n`);
+        const data = payload?.summary ? { ...payload, summary: labelled(payload.summary) } : payload;
+        res.write(`id: ${++seq}\nevent: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
       };
       agent.events.on(name, listener);
       return [name, listener] as const;

@@ -11,12 +11,21 @@ import { CONSULT } from '../consult/consult';
 import { logger } from '../utils/logger';
 import { Conversations, toWorkspace, Workspaces } from './workspaces';
 import {
-  appendHistory, conversationContext, ftsQuery, HistoryEntry, memoryInstructions, SUMMARY_PROMPT, summaryInput,
+  appendHistory, conversationContext, ftsQuery, HistoryEntry, memoryInstructions, opening, SUMMARY_PROMPT, summaryInput,
 } from './memory';
 import {
   APPROVE, ApprovalDecision, ApprovalRequest, FINISHED_STATUSES, formatAnswers, OwnerAnswer, OwnerQuestion, OwnerRequest,
-  OwnerRequestStatus, REJECT, Run, RunFinishedHandler, RunRequest, RunsConfig, RunStatus, Workspace,
+  OwnerRequestStatus, REJECT, Run, RunFinishedHandler, RunRequest, RunsConfig, RunStatus, RunSummary, Workspace,
 } from './types';
+
+/** Which runs to list: `origin` takes several (an app's filters). */
+export interface RunFilter {
+  status?: string;
+  origin?: string | string[];
+  workspaceId?: number;
+  before?: number;
+  limit?: number;
+}
 
 type RunRow = typeof runs.$inferSelect;
 type RequestRow = typeof ownerRequests.$inferSelect;
@@ -230,7 +239,7 @@ export class RunService {
     const [row] = await this.db.insert(runs).values(values).returning();
     const attachments = parse<HarnessAttachment[]>(row.attachments, []);
     await this.event(row.id, 'prompt', { text: row.prompt, attachments: attachments.map((a) => a.name || a.mimeType) });
-    this.emit('run.queued', { run: await this.toRun(row) });
+    this.emit('run.queued', { run: await this.toRun(row), summary: await this.runSummary(row.id) });
     this.pump();
     return row.id;
   }
@@ -250,19 +259,66 @@ export class RunService {
   }
 
   /** Runs, newest first: by status, origin or workspace, `before` an id for the next page. */
-  async list(filter: { status?: string; origin?: string; workspaceId?: number; before?: number; limit?: number } = {}): Promise<Run[]> {
+  async list(filter: RunFilter = {}): Promise<Run[]> {
+    const out: Run[] = [];
+    for (const row of await this.rows(filter)) out.push(await this.toRun(row));
+    return out;
+  }
+
+  /** The runs as summaries (newest first), with their open requests and latest decision, in a few queries. */
+  async listSummaries(filter: RunFilter = {}): Promise<RunSummary[]> {
+    return this.toSummaries(await this.rows(filter));
+  }
+
+  /** One run's summary, or null. */
+  async runSummary(id: number): Promise<RunSummary | null> {
+    const row = await this.row(id);
+    return row ? (await this.toSummaries([row]))[0] : null;
+  }
+
+  private async rows(filter: RunFilter): Promise<RunRow[]> {
     await this.start();
+    const origins = ([] as string[]).concat(filter.origin || []).map((o) => o.trim()).filter(Boolean);
     const where = [
       filter.status ? eq(runs.status, filter.status) : undefined,
-      filter.origin ? eq(runs.origin, filter.origin) : undefined,
+      origins.length ? inArray(runs.origin, origins) : undefined,
       filter.workspaceId ? eq(runs.workspaceId, filter.workspaceId) : undefined,
       filter.before ? lt(runs.id, filter.before) : undefined,
     ].filter(Boolean) as any[];
     const limit = Math.min(Math.max(1, filter.limit || 50), 500);
-    const rows = await this.db.select().from(runs).where(where.length ? and(...where) : undefined).orderBy(desc(runs.id)).limit(limit);
-    const out: Run[] = [];
-    for (const row of rows) out.push(await this.toRun(row));
-    return out;
+    return this.db.select().from(runs).where(where.length ? and(...where) : undefined).orderBy(desc(runs.id)).limit(limit);
+  }
+
+  private async toSummaries(rows: RunRow[]): Promise<RunSummary[]> {
+    if (!rows.length) return [];
+    const ids = rows.map((r) => r.id);
+    const open = await this.db.select({ runId: ownerRequests.runId, n: sql<number>`count(*)` }).from(ownerRequests)
+      .where(and(inArray(ownerRequests.runId, ids), eq(ownerRequests.status, 'open'))).groupBy(ownerRequests.runId);
+    const openBy = new Map(open.map((o) => [o.runId, Number(o.n)]));
+    const decisions = new Map<number, RunSummary['decision']>();
+    const approvals = await this.db.select().from(runEvents)
+      .where(and(inArray(runEvents.runId, ids), eq(runEvents.type, 'approval'))).orderBy(asc(runEvents.id));
+    for (const e of approvals) {
+      const data = parse<any>(e.data, {});
+      if (data.status === 'open') continue;
+      decisions.set(e.runId, {
+        action: String(data.action || ''), approved: data.approved === true, status: String(data.status || ''),
+        note: data.note ? String(data.note) : null, at: e.at,
+      });
+    }
+    const wsIds = [...new Set(rows.map((r) => r.workspaceId))];
+    const wsRows = await this.db.select().from(workspaces).where(inArray(workspaces.id, wsIds));
+    const wsBy = new Map(wsRows.map((w) => [w.id, w]));
+    return rows.map((row) => {
+      const ws = wsBy.get(row.workspaceId);
+      return {
+        id: row.id, status: row.status as RunStatus, origin: row.origin, title: row.title,
+        request: opening(row.prompt, 200), answer: opening(row.answer, 200), error: row.error, requester: row.requester,
+        workspace: { id: row.workspaceId, key: ws?.key || '', name: ws?.name || '' },
+        parentRunId: row.parentRunId, openRequests: openBy.get(row.id) || 0, decision: decisions.get(row.id) || null,
+        createdAt: row.createdAt, startedAt: row.startedAt, finishedAt: row.finishedAt,
+      };
+    });
   }
 
   /** How many runs are in each status. */
@@ -367,7 +423,7 @@ export class RunService {
       workspace = await this.workspaces.byId(row.workspaceId);
       if (!workspace) throw new Error(`workspace ${row.workspaceId} not found`);
       fs.mkdirSync(workspace.path, { recursive: true });
-      this.emit('run.started', { run: await this.toRun(row) });
+      this.emit('run.started', { run: await this.toRun(row), summary: await this.runSummary(row.id) });
       logger.info(`Run [${row.id}] started (${row.origin}${row.ref ? ` ${row.ref}` : ''}) in ${workspace.path}`);
       const conversation = row.conversationId ? await this.conversations.byId(row.conversationId) : null;
       const resume = row.resume || (row.continueSession ? conversation?.harnessRef : null) || undefined;
@@ -831,7 +887,7 @@ export class RunService {
     const row = await this.row(id);
     if (!row) return;
     const run = await this.toRun(row);
-    this.emit('run.finished', { run });
+    this.emit('run.finished', { run, summary: await this.runSummary(id) });
     const waiting = this.waiters.get(id) || [];
     this.waiters.delete(id);
     for (const resolve of waiting) resolve(run);

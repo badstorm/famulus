@@ -29,7 +29,7 @@ curl -s localhost:3000/api/v1/status -H "Authorization: Bearer $TOKEN"
 | | |
 |---|---|
 | `GET /status` | version, harness and model, modules with their health, runs by status, open questions |
-| `GET /runs`, `GET /runs/<id>`, `GET /runs/<id>/events` | the [runs](modules.md#runs), newest first, and what happened in one |
+| `GET /runs`, `GET /runs/<id>`, `GET /runs/<id>/events` | the [runs](modules.md#runs), newest first, and what happened in one; `?view=summary` gives one light row per run (the start of request and answer, open requests, the latest decision, a readable origin), `?origin=` takes several, comma-separated |
 | `POST /runs`, `POST /runs/<id>/cancel` | work for the agent (`{ "workspace": "api:notes", "prompt": "…" }`), and stopping it |
 | `GET /workspaces`, `GET /workspaces/<id>` | the workspaces; one with its `history.md`, `NOTES.md` and conversations |
 | `GET /requests`, `POST /requests/<id>/answer` | the agent's questions, and answering them like the chat does |
@@ -44,7 +44,9 @@ curl -s localhost:3000/api/v1/status -H "Authorization: Bearer $TOKEN"
 ## Live events
 
 `GET /api/v1/events` is a stream of server-sent events: `run.queued`, `run.started`, `run.text` (the agent's text as it
-writes), `run.tool`, `run.request` (a question for the owner), `run.finished`, `request.answered`. A comment every
+writes), `run.tool`, `run.request` (a question for the owner), `run.finished`, `request.answered`. `run.queued`, `run.started`
+and `run.finished` carry the run and its `summary`, the same row as `GET /runs?view=summary`, so a list updates without
+another call. A comment every
 25 seconds keeps the connection open through proxies. A browser's `EventSource`, which cannot set headers, passes the
 token as `?access_token=`.
 
