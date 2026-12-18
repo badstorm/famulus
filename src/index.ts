@@ -7,6 +7,7 @@ import { logger } from './utils/logger';
 import { createAgentServer, type AgentServer } from './server';
 import { applySessionEnv, collectSessionEnv, linkModuleTools, loadModuleSources, projectDir } from './core/module-loader';
 import { setOwnerPassword } from './cli/owner';
+import { registerClientCommands } from './cli/commands';
 import { initProject, newModule, newSkill, addModule, buildProject } from './cli/scaffold';
 import * as path from 'path';
 import * as fs from 'fs';
@@ -213,6 +214,9 @@ ownerCmd.command('password')
       process.exit(1);
     }
   });
+
+// Commands for a running agent, through its client API (#22).
+registerClientCommands(program);
 
 // Graceful shutdown
 type ShutdownHandler = () => void;
