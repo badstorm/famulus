@@ -7,6 +7,7 @@ import { logger } from './utils/logger';
 import { createAgentServer, type AgentServer } from './server';
 import { applySessionEnv, collectSessionEnv, linkModuleTools, loadModuleSources, projectDir } from './core/module-loader';
 import { setOwnerPassword } from './cli/owner';
+import { instanceIdentity } from './owner/identity';
 import { registerClientCommands } from './cli/commands';
 import { initProject, newModule, newSkill, addModule, buildProject } from './cli/scaffold';
 import * as path from 'path';
@@ -114,6 +115,7 @@ program
       applySessionEnv(config);
 
       const agent = new FamulusAgent(config);
+      logger.info(`Instance id: ${instanceIdentity().id}`);
       server = await createAgentServer({ agent, configPath, port: parseInt(options.port, 10), host: options.host });
       await server.start();
       agent.ai.testConnection()
@@ -259,11 +261,11 @@ export { RetryableTaskError } from './utils/retryable-error';
 export { RunService, Slots, normalizeQuestions } from './runs/service';
 export type { RunServiceOptions } from './runs/service';
 export { Workspaces, Conversations, slugify } from './runs/workspaces';
-export { parseRunsConfig, formatAnswers, FINISHED_STATUSES } from './runs/types';
+export { parseRunsConfig, formatAnswers, FINISHED_STATUSES, APPROVE, REJECT } from './runs/types';
 export { HISTORY_FILE, NOTES_FILE, memoryInstructions, historyLine, conversationContext, ftsQuery, completeLocal, noReasoningFields } from './runs/memory';
 export type {
   Run, RunStatus, RunRequest, RunFinishedHandler, RunsConfig, Workspace, Conversation, OwnerRequest, OwnerRequestStatus,
-  OwnerQuestion, OwnerQuestionOption, OwnerAnswer,
+  OwnerQuestion, OwnerQuestionOption, OwnerAnswer, ApprovalRequest, ApprovalDecision,
 } from './runs/types';
 export { DatabaseModule } from './modules/database';
 export { consultations, workspaces, conversations, runs, runEvents, ownerRequests } from './db/schema';
@@ -281,6 +283,8 @@ export { createAgentServer } from './server';
 export type { AgentServer, AgentServerOptions } from './server';
 export { CORE_SECTIONS, configSections, maskSecrets, keepSecrets, validateSection, MASK } from './config/sections';
 export { OwnerPassword, DEFAULT_PASSWORD, MIN_PASSWORD_LENGTH } from './owner/password';
+export { instanceIdentity, signIdentity, verifyIdentity } from './owner/identity';
+export type { InstanceIdentity } from './owner/identity';
 export { DeviceTokens } from './api/tokens';
 export { parseSkillFrontmatter, loadSkillsFromDir, scaffoldSkillsToProject, renderSkillMap,
   loadSkillBody,

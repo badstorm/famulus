@@ -267,7 +267,8 @@ export function registerClientCommands(program: Command): void {
       const s = await api.call('GET', '/status');
       if (opts.json) return printJson(s);
       const conn = await api.connection();
-      print(`Famulus ${s.version} at ${conn.url}`);
+      print(`${s.instance?.name || 'Famulus'}${s.instance?.owner ? `, assistant of ${s.instance.owner}` : ''} · Famulus ${s.version} at ${conn.url}`);
+      if (s.instance?.id) print(`Instance id ${s.instance.id}`);
       print(`Harness ${s.harness ?? 'none'}, model ${s.model || '(not set)'}`);
       print(`Runs: ${Object.entries(s.runs).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}; open questions: ${s.openRequests}`);
       print(`Cloud consult: ${s.consult.enabled ? `${s.consult.model}${s.consult.paused ? ' (paused)' : ''}` : 'off'}`);
@@ -419,6 +420,7 @@ export function registerClientCommands(program: Command): void {
       const r = await api.call('GET', `/runs/${intArg(id, 'id')}`);
       if (opts.json) return printJson(r);
       print(`Run ${r.id}: ${r.status} · ${r.origin}${r.ref ? ` (${r.ref})` : ''} · ${r.workspace?.key} · ${when(r.createdAt)}`);
+      if (r.requester) print(`Requested by ${r.requester}, on behalf of ${r.principal}`);
       if (r.title) print(`Title: ${r.title}`);
       if (r.files) print(`Files: ${r.files}`);
       print(`\n--- request\n${r.prompt}`);
@@ -490,9 +492,9 @@ export function registerClientCommands(program: Command): void {
       const { requests: list } = await api.call('GET', `/requests?status=${opts.all ? 'all' : 'open'}`);
       if (opts.json) return printJson(list);
       print(table(list.map((r: any) => ({
-        id: r.id, status: r.status, run: r.run?.id, workspace: r.run?.workspace?.key, asked: when(r.createdAt),
+        id: r.id, kind: r.kind, status: r.status, run: r.run?.id, workspace: r.run?.workspace?.key, asked: when(r.createdAt),
         questions: short(r.questions.map((q: any) => q.question).join(' / '), 60),
-      })), [['id', 'id'], ['status', 'status'], ['run', 'run'], ['workspace', 'workspace'], ['asked', 'asked'], ['questions', 'questions']], 'no open questions'));
+      })), [['id', 'id'], ['kind', 'kind'], ['status', 'status'], ['run', 'run'], ['workspace', 'workspace'], ['asked', 'asked'], ['questions', 'questions']], 'no open questions'));
     }));
 
   requests.command('answer <id>')

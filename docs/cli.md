@@ -28,7 +28,7 @@ Every listing also takes `--json`.
 
 | command | what it does |
 |---|---|
-| `status` | version, harness and model, modules and their health, runs by status, open questions, cloud consult |
+| `status` | the instance (name, owner, id), version, harness and model, modules and their health, runs by status, open questions, cloud consult |
 | `config show [section]` | the config, secrets masked |
 | `config get <section.key>`, `config set <section.key> [value]` | one value. A value is read as its schema wants it (`993` → number). A secret given no value is asked without echo, or read from stdin. |
 | `config edit <section>` | the section in `$EDITOR`, with what each key means as comments. It is saved when valid, otherwise the editor reopens with the errors. Secrets show as `***`: leave them as they are to keep them. |
@@ -39,7 +39,7 @@ Every listing also takes `--json`.
 | `runs show <id>`, `runs events <id>` | one run's request and answer; what happened in it |
 | `runs send <workspace> <prompt> [--wait]` | work for the agent in a workspace (`api:notes`). With `--wait`, the CLI follows the run and prints the answer. |
 | `runs watch [id]`, `runs cancel <id>` | follows the agent live: its text, tool calls, questions, the end; stops a run |
-| `requests [--all]`, `requests answer <id> [--skip]` | the agent's questions. Answering asks each one: options by number, or free text. `--answers <json>` is for scripts. |
+| `requests [--all]`, `requests answer <id> [--skip]` | the agent's questions and the modules' [approvals](modules.md#approvals). Answering asks each one: options by number (an approval: 1 approve, 2 reject), or free text. `--answers <json>` is for scripts. |
 | `workspaces`, `workspaces show <id>` | the workspaces; one with its conversations, `history.md` and `NOTES.md` |
 | `skills`, `skills show/add/edit/rm <name>` | the owner's skills; `add` and `edit` open `$EDITOR` |
 | `owner password` | sets the owner's password |

@@ -43,6 +43,13 @@
       "when": 1797599120031,
       "tag": "0005_api_tokens",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797601177658,
+      "tag": "0006_identity_approvals",
+      "breakpoints": true
     }
   ]
 }

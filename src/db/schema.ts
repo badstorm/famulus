@@ -65,6 +65,12 @@ export const runs = sqliteTable('runs', {
   /** A harness session to continue (the run an owner's answer resumes after a restart). */
   resume: text('resume'),
   parentRunId: integer('parent_run_id'),
+  /** Who asked for the work: owner, email:<address>, device:<id>... */
+  requester: text('requester'),
+  /** On whose behalf the agent works: the owner on a personal instance. */
+  principal: text('principal').notNull().default('owner'),
+  /** The file, relative to the workspace, that holds the real answer (an email's reply): for history.md and the summary. */
+  answerFile: text('answer_file'),
   /** queued, running, waiting_owner, done, error, interrupted. */
   status: text('status').notNull().default('queued'),
   answer: text('answer'),
@@ -96,7 +102,10 @@ export const runEvents = sqliteTable('run_events', {
 export const ownerRequests = sqliteTable('owner_requests', {
   id: integer('id').primaryKey({ autoIncrement: true }),
   runId: integer('run_id').notNull().references(() => runs.id, { onDelete: 'cascade' }),
+  /** question (ask_owner) or approval (ctx.owner.approve). */
   kind: text('kind').notNull().default('question'),
+  /** An approval's key in its run, so that asking again (after a restart) finds the same request. */
+  key: text('key'),
   /** open, answered, skipped, expired, cancelled. */
   status: text('status').notNull().default('open'),
   /** The agent's words before the questions. */

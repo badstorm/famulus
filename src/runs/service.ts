@@ -14,8 +14,8 @@ import {
   appendHistory, conversationContext, ftsQuery, HistoryEntry, memoryInstructions, SUMMARY_PROMPT, summaryInput,
 } from './memory';
 import {
-  FINISHED_STATUSES, formatAnswers, OwnerAnswer, OwnerQuestion, OwnerRequest, Run, RunFinishedHandler, RunRequest,
-  RunsConfig, RunStatus, Workspace,
+  APPROVE, ApprovalDecision, ApprovalRequest, FINISHED_STATUSES, formatAnswers, OwnerAnswer, OwnerQuestion, OwnerRequest,
+  OwnerRequestStatus, REJECT, Run, RunFinishedHandler, RunRequest, RunsConfig, RunStatus, Workspace,
 } from './types';
 
 type RunRow = typeof runs.$inferSelect;
@@ -129,6 +129,17 @@ export function normalizeQuestions(args: any): OwnerQuestion[] {
   })).filter((q: OwnerQuestion) => q.question);
 }
 
+/** The text of a run's answer file, inside its workspace only; null when missing or empty. */
+function readAnswerFile(workspacePath: string, rel: string): string | null {
+  const file = path.resolve(workspacePath, rel);
+  if (!file.startsWith(path.resolve(workspacePath) + path.sep)) return null;
+  try {
+    return fs.readFileSync(file, 'utf8').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 export class RunService {
   readonly workspaces: Workspaces;
   readonly conversations: Conversations;
@@ -139,6 +150,11 @@ export class RunService {
     /** Requests by status, newest first. */
     list(status?: string, limit?: number): Promise<OwnerRequest[]>;
     get(requestId: number): Promise<OwnerRequest | null>;
+    /**
+     * Asks the owner to approve an action of run `runId` before the module does it; resolves with the decision.
+     * The same key in the same run finds the same request (open or decided): safe to call again after a restart.
+     */
+    approve(runId: number, request: ApprovalRequest): Promise<ApprovalDecision>;
   };
 
   private readonly slots: Slots;
@@ -163,6 +179,7 @@ export class RunService {
       open: () => this.openRequests(),
       list: (status, limit) => this.listRequests(status, limit),
       get: (requestId) => this.getRequest(requestId),
+      approve: (runId, request) => this.approve(runId, request),
     };
   }
 
@@ -204,6 +221,8 @@ export class RunService {
       workspaceId: workspace.id, conversationId, origin: req.origin, ref: req.ref ?? null, prompt: req.prompt,
       attachments: req.attachments?.length ? JSON.stringify(req.attachments) : null, continueSession: req.continueSession === true,
       title: req.title?.trim() || null, files: req.files?.trim() || null, memory: req.memory !== false,
+      requester: req.requester?.trim() || null, principal: req.principal?.trim() || 'owner',
+      answerFile: req.answerFile?.trim() || null,
     });
   }
 
@@ -403,6 +422,11 @@ export class RunService {
     } finally {
       live.idle.pause();
       this.live.delete(row.id);
+    }
+    // The real answer is in a file (an email's reply): it becomes the run's answer; the last words stay in the events.
+    if (status === 'done' && row.answerFile && workspace) {
+      const written = readAnswerFile(workspace.path, row.answerFile);
+      if (written) answer = written;
     }
     try {
       await this.db.update(runs).set({ status, answer: answer || null, error, harnessRef, finishedAt: new Date() })
@@ -708,7 +732,8 @@ export class RunService {
       return true;
     }
     // The run that asked was interrupted (a restart): a new run continues its harness session with the answer.
-    const asked = await this.row(req.runId);
+    // An approval is read again by the module that asked, when its run is delivered again.
+    const asked = req.kind === 'question' ? await this.row(req.runId) : undefined;
     if (asked) {
       const questions = parse<OwnerQuestion[]>(req.questions, []);
       const id = await this.queue({
@@ -719,6 +744,56 @@ export class RunService {
       logger.info(`Run [${asked.id}]: the owner answered after a restart, run [${id}] continues it`);
     }
     return true;
+  }
+
+  // An approval: one question with the options approve and reject, so every client answers it like a question.
+  private async approve(runId: number, request: ApprovalRequest): Promise<ApprovalDecision> {
+    await this.start();
+    const key = String(request.key || '').trim();
+    const action = String(request.action || '').trim();
+    if (!key || !action) throw new Error('an approval needs a key and an action');
+    const run = await this.row(runId);
+    if (!run) throw new Error(`run ${runId} not found`);
+    let [req] = await this.db.select().from(ownerRequests)
+      .where(and(eq(ownerRequests.runId, runId), eq(ownerRequests.kind, 'approval'), eq(ownerRequests.key, key)));
+    if (!req) {
+      const timeoutMs = this.opts.config.approvalTimeoutMinutes * 60_000;
+      const questions: OwnerQuestion[] = [{
+        id: 'decision', question: action, detail: request.detail?.trim() || undefined, multiple: false,
+        options: [{ value: APPROVE, label: 'Approve' }, { value: REJECT, label: 'Reject' }],
+      }];
+      [req] = await this.db.insert(ownerRequests).values({
+        runId, kind: 'approval', key, message: `Approval needed: ${action}`, questions: JSON.stringify(questions),
+        expiresAt: timeoutMs ? new Date(Date.now() + timeoutMs) : null,
+      }).returning();
+      await this.event(runId, 'approval', { requestId: req.id, key, action, status: 'open' });
+      logger.info(`Run [${runId}] asks for approval: ${action}`);
+      this.emit('run.request', { request: await this.toRequestAsync(req, run) });
+    }
+    if (req.status === 'open') {
+      const left = req.expiresAt ? req.expiresAt.getTime() - Date.now() : 0;
+      let timer: NodeJS.Timeout | undefined;
+      const outcome = await new Promise<OwnerAnswer[] | null | 'expired'>((resolve) => {
+        const prev = this.asks.get(req.id);
+        // Several callers (a delivery again after a restart) wait for the same request.
+        this.asks.set(req.id, (answers) => { prev?.(answers); resolve(answers); });
+        if (req.expiresAt) timer = setTimeout(() => resolve('expired'), Math.max(0, left));
+      }).finally(() => clearTimeout(timer));
+      this.asks.delete(req.id);
+      if (outcome === 'expired') {
+        await this.db.update(ownerRequests).set({ status: 'expired' })
+          .where(and(eq(ownerRequests.id, req.id), eq(ownerRequests.status, 'open')));
+      }
+      [req] = await this.db.select().from(ownerRequests).where(eq(ownerRequests.id, req.id));
+    }
+    const answers = parse<OwnerAnswer[]>(req.answers, []);
+    const decision = answers.find((a) => a.id === 'decision');
+    const approved = req.status === 'answered' && !!decision?.values?.includes(APPROVE) && !decision.values.includes(REJECT);
+    const note = decision?.text || undefined;
+    const status = req.status as OwnerRequestStatus;
+    await this.event(runId, 'approval', { requestId: req.id, key, action, status, approved, note });
+    logger.info(`Run [${runId}] approval "${action}": ${approved ? 'approved' : `not approved (${status})`}${note ? ` · ${note}` : ''}`);
+    return { approved, status, note, requestId: req.id };
   }
 
   private async listRequests(status = 'open', limit = 50): Promise<OwnerRequest[]> {
@@ -760,14 +835,16 @@ export class RunService {
     const waiting = this.waiters.get(id) || [];
     this.waiters.delete(id);
     for (const resolve of waiting) resolve(run);
-    await this.deliver(row);
+    // Not awaited: a module's handler may wait for an approval, and must not hold back the summary or other runs.
+    void this.deliver(row);
   }
 
   private async deliverPending(origin: string): Promise<void> {
     const rows = await this.db.select().from(runs)
       .where(and(eq(runs.origin, origin), inArray(runs.status, FINISHED_STATUSES), isNull(runs.notifiedAt)))
       .orderBy(asc(runs.id));
-    for (const row of rows) await this.deliver(row);
+    // Each on its own: one waiting for an approval does not hold back the others.
+    await Promise.all(rows.map((row) => this.deliver(row)));
   }
 
   private async deliver(row: RunRow): Promise<void> {
@@ -799,14 +876,16 @@ export class RunService {
     return {
       id: row.id, status: row.status as RunStatus, origin: row.origin, ref: row.ref,
       workspace: ws ? toWorkspace(ws) : { id: row.workspaceId, key: '', name: '', path: '' },
-      conversationId: row.conversationId, prompt: row.prompt, title: row.title, files: row.files, answer: row.answer || '', error: row.error,
+      conversationId: row.conversationId, prompt: row.prompt, title: row.title, files: row.files,
+      requester: row.requester, principal: row.principal, answer: row.answer || '', error: row.error,
       parentRunId: row.parentRunId, createdAt: row.createdAt, startedAt: row.startedAt, finishedAt: row.finishedAt,
     };
   }
 
   private toRequest(req: RequestRow, questions: OwnerQuestion[], run: RunRow, workspace?: Workspace): OwnerRequest {
     return {
-      id: req.id, kind: 'question', status: req.status as OwnerRequest['status'], message: req.message || '', questions,
+      id: req.id, kind: req.kind === 'approval' ? 'approval' : 'question', key: req.key ?? null,
+      status: req.status as OwnerRequest['status'], message: req.message || '', questions,
       createdAt: req.createdAt, expiresAt: req.expiresAt,
       run: {
         id: run.id, origin: run.origin, ref: run.ref, conversationId: run.conversationId,

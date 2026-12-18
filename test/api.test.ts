@@ -184,7 +184,7 @@ test('config read with secrets masked, written by section against its schema, th
   assert.deepEqual(maskSecrets({ bot_token: '', nested: [{ secret: 'x' }] }), { bot_token: '', nested: [{ secret: '***' }] });
 
   const schema = (await call('GET', '/config/schema')).json().sections;
-  assert.deepEqual(schema.map((s: any) => s.section), ['ai', 'log', 'processing', 'runs', 'modules', 'mail']);
+  assert.deepEqual(schema.map((s: any) => s.section), ['ai', 'identity', 'log', 'processing', 'runs', 'modules', 'mail']);
   assert.equal(schema.find((s: any) => s.section === 'mail').module, 'mail');
 
   const bad = await call('PUT', '/config/mail', { value: { host: '', port: 'x', user: 'me' } });
