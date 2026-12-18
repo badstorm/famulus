@@ -13,6 +13,7 @@ const { DatabaseModule } = require('../dist/modules/database');
 const { RunService } = require('../dist/runs/service');
 const { parseRunsConfig, formatAnswers } = require('../dist/runs/types');
 const { slugify } = require('../dist/runs/workspaces');
+const { ftsQuery, SUMMARY_PROMPT } = require('../dist/runs/memory');
 const { HarnessAiClient } = require('../dist/ai/harness-client');
 
 type Script = (text: string, s: FakeSession) => Promise<string>;
@@ -68,7 +69,7 @@ async function openDb() {
   return db;
 }
 
-function service(db: any, script: Script, config: any = {}) {
+function service(db: any, script: Script, config: any = {}, extra: any = {}) {
   const fake = fakeHarness(script);
   const events = new EventEmitter();
   const runs = new RunService({
@@ -78,6 +79,7 @@ function service(db: any, script: Script, config: any = {}) {
     harness: async () => fake.harness,
     events,
     config: { ...parseRunsConfig({}, path.join(process.env.DATA_DIR!, 'workspaces')), ...config },
+    ...extra,
   });
   return { runs, events, fake };
 }
@@ -126,7 +128,7 @@ test('a run executes in its workspace, records its events and reaches its origin
     assert.equal(run.answer, 'All done.');
     assert.equal(run.ref, 'uid-7');
     assert.equal(fake.opened[0].cwd, run.workspace.path);
-    assert.deepEqual(fake.opened[0].tools.map((t: any) => t.name), ['ask_owner'], 'consult_cloud only when the cloud is configured');
+    assert.deepEqual(fake.opened[0].tools.map((t: any) => t.name), ['ask_owner', 'search_history'], 'consult_cloud only when the cloud is configured');
     assert.deepEqual((await runs.events(id)).map((e: any) => e.type), ['prompt', 'tool_start', 'tool_end', 'message', 'end']);
     assert.deepEqual(seen, ['run.queued', 'run.started', 'run.text', 'run.tool', 'run.tool', 'run.finished']);
     await sleep(20);
@@ -328,6 +330,90 @@ test('analyze() is a run in the workspace of its directory', async () => {
     assert.equal(fake.opened[0].cwd, cwd);
     const run = await runs.get(1);
     assert.deepEqual([run.origin, run.ref, run.prompt], ['task', 'r1', 'Check it']);
+  } finally {
+    db.teardown();
+  }
+});
+
+test('memory: a new session in a conversation starts from its summary and earlier runs; history.md gets a line', async () => {
+  const db = await openDb();
+  const prompts: string[] = [];
+  const summaries: string[] = [];
+  const { runs, fake } = service(db, async (text) => {
+    prompts.push(text);
+    return `Answered: ${text.split('\n').slice(-1)[0]}`;
+  }, {}, {
+    systemPrompt: () => 'You help.',
+    complete: async (system: string, text: string) => {
+      assert.equal(system, SUMMARY_PROMPT);
+      summaries.push(text);
+      return `Summary ${summaries.length}: Rossi orders pallets.`;
+    },
+  });
+  try {
+    const ws = await runs.workspaces.get('email:rossi', { name: 'Rossi' });
+    const conv = await runs.conversations.get(ws, '<m1>');
+    await runs.wait(await runs.request({ workspace: ws, conversation: conv, prompt: 'Quote 40 pallets', origin: 'mail', title: 'Email from Rossi: pallets', files: 'emails/1' }));
+    await runs.wait(await runs.request({ workspace: ws, conversation: conv, prompt: 'And 10 more?', origin: 'mail', title: 'Email from Rossi: more', files: 'emails/2' }));
+
+    assert.equal(prompts[0], 'Quote 40 pallets', 'nothing before the first run');
+    assert.match(prompts[1], /^## This conversation so far\n\nSummary 1: Rossi orders pallets\./);
+    assert.match(prompts[1], /Email from Rossi: pallets · files: emails\/1\n  your answer: Answered: Quote 40 pallets/);
+    assert.match(prompts[1], /## Now\n\nAnd 10 more\?$/);
+    assert.match(summaries[1], /Previous summary:\nSummary 1/);
+    assert.equal((await runs.conversations.byId(conv.id)).summary, 'Summary 2: Rossi orders pallets.');
+    assert.equal((await runs.get(2)).prompt, 'And 10 more?', 'the run keeps the prompt as requested');
+
+    assert.match(fake.opened[0].systemPrompt, /^You help\.\n\n## Memory\n/);
+    assert.ok(fake.opened[0].systemPrompt.includes(ws.path));
+    assert.ok(fake.opened[0].systemPrompt.includes('NOTES.md'));
+    const history = fs.readFileSync(path.join(ws.path, 'history.md'), 'utf8').trim().split('\n');
+    assert.equal(history[0], '# History');
+    assert.match(history[history.length - 2], /· run 1 · Email from Rossi: pallets → Answered: Quote 40 pallets · files: emails\/1$/);
+    assert.match(history[history.length - 1], /· run 2 · Email from Rossi: more → /);
+
+    // A chat continues its session: no context on top. Without memory: no history line, no instructions.
+    await runs.wait(await runs.request({ workspace: ws, conversation: conv, prompt: 'Thanks', origin: 'chat', continueSession: true }));
+    assert.equal(prompts[2], 'Thanks');
+    await runs.wait(await runs.request({ workspace: ws, prompt: 'A task', origin: 'task', memory: false }));
+    assert.equal(fake.opened[3].systemPrompt, 'You help.');
+    assert.equal(fs.readFileSync(path.join(ws.path, 'history.md'), 'utf8').trim().split('\n').length, history.length + 1);
+  } finally {
+    db.teardown();
+  }
+});
+
+test('search_history finds earlier work by words, in the run\'s workspace unless all are allowed', async () => {
+  const db = await openDb();
+  const answers: Record<string, string> = {
+    'rossi 1': 'Rossi ordered 40 pallets for the Società warehouse.',
+    'bianchi 1': 'Bianchi asked for pallets too.',
+  };
+  let found = '';
+  const script: Script = async (text, s) => {
+    if (text.startsWith('search ')) {
+      found = await s.tool('search_history').execute({ query: text.slice(7) }, s.signal);
+      return 'searched';
+    }
+    return answers[text] || 'ok';
+  };
+  const { runs } = service(db, script);
+  try {
+    assert.equal(ftsQuery('"pallets" OR (Rossi*'), '"pallets" OR "or" OR "rossi"');
+    assert.equal(ftsQuery('?!'), '');
+    await runs.wait(await runs.request({ workspace: 'rossi', prompt: 'rossi 1', origin: 'mail', title: 'Order', files: 'emails/7' }));
+    await runs.wait(await runs.request({ workspace: 'bianchi', prompt: 'bianchi 1', origin: 'mail' }));
+
+    await runs.wait(await runs.request({ workspace: 'rossi', prompt: 'search societa pallets?', origin: 'chat' }));
+    assert.match(found, /^run 1 · .* · Order\n  request: rossi 1\n  answer: Rossi ordered 40 pallets/);
+    assert.ok(found.includes(path.join(runs.config.workspacesDir, 'rossi', 'emails', '7')));
+    assert.ok(!found.includes('Bianchi'), 'another workspace stays out');
+    await runs.wait(await runs.request({ workspace: 'rossi', prompt: 'search nothing-like-this', origin: 'chat' }));
+    assert.equal(found, 'Nothing found.');
+
+    const all = service(db, script, { searchAllWorkspaces: true });
+    await all.runs.wait(await all.runs.request({ workspace: 'rossi', prompt: 'search pallets', origin: 'chat' }));
+    assert.match(found, /bianchi 1/);
   } finally {
     db.teardown();
   }

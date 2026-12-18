@@ -9,6 +9,7 @@ import { logger } from '../utils/logger';
 import { CONSULT } from '../consult/consult';
 import { RunService } from '../runs/service';
 import { parseRunsConfig } from '../runs/types';
+import { completeLocal } from '../runs/memory';
 
 export class PauseRequested extends Error {
   constructor() {
@@ -117,6 +118,10 @@ export class FamulusAgent {
       harness: () => (this.ai as HarnessAiClient).loaded(),
       events: this.events,
       config: parseRunsConfig(config.extra?.runs, config.extra?.workspaces_dir),
+      systemPrompt: () => this.buildSystemPrompt(),
+      complete: config.ai.openaiBaseUrl && config.ai.openaiModelId
+        ? (system, text) => completeLocal(config.ai, system, text, 2000, 300_000)
+        : undefined,
     });
   }
 

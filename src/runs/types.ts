@@ -39,6 +39,12 @@ export interface RunRequest {
   ref?: string;
   /** Continue the conversation's harness session (chat), instead of a new session (email). */
   continueSession?: boolean;
+  /** What arrived, in a few words (e.g. "Email from Rossi: order 42"): for history.md and the search. */
+  title?: string;
+  /** Where the run's files are, relative to the workspace (e.g. the email's folder). */
+  files?: string;
+  /** false: no history.md line, no memory instructions, no conversation context (default true). */
+  memory?: boolean;
 }
 
 export interface Run {
@@ -49,6 +55,8 @@ export interface Run {
   workspace: Workspace;
   conversationId: number | null;
   prompt: string;
+  title: string | null;
+  files: string | null;
   /** The agent's final answer ('' until done). */
   answer: string;
   error: string | null;
@@ -108,7 +116,10 @@ export interface RunsConfig {
   idleTimeoutMinutes: number;
   /** How long a question waits for the owner; 0 = no limit. */
   askTimeoutMinutes: number;
+  /** search_history looks in every workspace, not only the run's. */
   searchAllWorkspaces: boolean;
+  /** Keep a summary per conversation, written by the local model after each run. */
+  summaries: boolean;
   workspacesDir: string;
 }
 
@@ -119,6 +130,7 @@ export function parseRunsConfig(raw: any, workspacesDir?: string): RunsConfig {
     idleTimeoutMinutes: num(raw?.idle_timeout_minutes, 90),
     askTimeoutMinutes: num(raw?.ask_timeout_minutes, 60),
     searchAllWorkspaces: raw?.search_all_workspaces === true,
+    summaries: raw?.conversation_summaries !== false,
     workspacesDir: path.resolve(String(workspacesDir || '').trim() || path.join(dataDir(), 'workspaces')),
   };
 }

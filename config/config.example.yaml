@@ -49,6 +49,8 @@ runs:
   max_parallel: 1              # one local model serves one run at a time; raise it for a cloud model or more servers
   idle_timeout_minutes: 90     # a run with no event for this long is stopped (0 = never)
   ask_timeout_minutes: 60      # how long a question waits for the owner before the agent goes on (0 = no limit)
+  conversation_summaries: true # the local model keeps a summary per conversation, updated after each run
+  search_all_workspaces: false # search_history looks only in the run's workspace
 # workspaces_dir: /data/workspaces
 
 webui:

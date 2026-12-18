@@ -64,7 +64,7 @@ ctx.runs.onFinished('mail', async (run) => {
 |---|---|
 | `workspaces.get(key, { name, path })` | the workspace of `key`, created with its folder on first use; `path` puts it outside `workspaces_dir` |
 | `conversations.get(workspace, key, { title })`, `find(workspace, keys)` | runs that follow each other (an email thread, a chat): no two runs of a conversation run at once |
-| `runs.request({ workspace, conversation, prompt, attachments, origin, ref, continueSession })` | queues a run and returns its id; `continueSession` continues the conversation's harness session (a chat), otherwise each run is a new session (an email) |
+| `runs.request({ workspace, conversation, prompt, attachments, origin, ref, continueSession, title, files, memory })` | queues a run and returns its id; `continueSession` continues the conversation's harness session (a chat), otherwise each run is a new session (an email); `title` (what arrived, in a few words) and `files` (its folder in the workspace) go in the [memory](#memory); `memory: false` leaves it out |
 | `runs.wait(id)` | the run once finished |
 | `runs.onFinished(origin, handler)` | every finished run of `origin`, also the ones that finished or were interrupted while the module was not listening (a restart); at least once, so a crash during the handler delivers the run again |
 | `runs.cancel(id)`, `runs.get(id)`, `runs.events(id)` | stop a run; read it and its events |
@@ -77,6 +77,24 @@ answer gets one round of generic advice from the cloud model (`ai.cloud.auto_esc
 
 Events on `ctx.events`: `run.queued`, `run.started`, `run.finished` (`{ run }`), `run.text` (`{ runId, delta }`),
 `run.tool` (`{ runId, phase, name }`), `run.request` (`{ request }`) and `request.answered`.
+
+### Memory
+
+The agent remembers earlier work in three ways, and what it remembers stays in its workspace:
+
+1. **The conversation.** A run in a conversation that starts a new session gets, above its prompt, the
+   conversation's summary and its earlier requests with their answers and files. So an email that replies to an
+   earlier one does not start from zero. The local model rewrites the summary after each run
+   (`runs.conversation_summaries`). A run that continues its session (`continueSession`) already has all of this.
+2. **The workspace.** The core adds one line per run to `history.md`: when, what arrived (`title`), what the agent
+   answered, where the files are (`files`). `NOTES.md` belongs to the agent: the system prompt asks it to read both
+   files and to keep in `NOTES.md` the facts and decisions worth knowing next time.
+3. **The search.** The tool `search_history` finds earlier runs by their words (SQLite FTS5 over title, request and
+   answer), only in the run's workspace unless `runs.search_all_workspaces` is true. Searching by meaning, with
+   embeddings, will come later.
+
+`ctx.runs.search(query, { workspaceId })` gives a module the same search. `ctx.ai.analyze()` runs without memory:
+a task's folder is not a subject's workspace.
 
 ### Questions to the owner
 

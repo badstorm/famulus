@@ -1,14 +1,18 @@
 // Runs: work queued by modules and executed by the core through the agent harness, with owner requests, the idle
 // timeout, the cloud escalation and the events of the bus.
 import * as fs from 'fs';
+import * as path from 'path';
 import { EventEmitter } from 'events';
-import { and, asc, eq, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
 import { affected, Db } from '../db/sqlite';
 import { conversations, ownerRequests, runEvents, runs, workspaces } from '../db/schema';
 import type { AgentHarness, HarnessAttachment, HarnessEvent, HarnessSession, HarnessTool } from '../types/harness';
 import { CONSULT } from '../consult/consult';
 import { logger } from '../utils/logger';
 import { Conversations, toWorkspace, Workspaces } from './workspaces';
+import {
+  appendHistory, conversationContext, ftsQuery, HistoryEntry, memoryInstructions, SUMMARY_PROMPT, summaryInput,
+} from './memory';
 import {
   FINISHED_STATUSES, formatAnswers, OwnerAnswer, OwnerQuestion, OwnerRequest, Run, RunFinishedHandler, RunRequest,
   RunsConfig, RunStatus, Workspace,
@@ -32,6 +36,10 @@ export interface RunServiceOptions {
   harness: () => Promise<AgentHarness>;
   events: EventEmitter;
   config: RunsConfig;
+  /** The agent's system prompt: a run with memory gets it with the memory instructions added. */
+  systemPrompt?: () => string;
+  /** One completion of the local model (system, text → answer), for the conversations' summaries. */
+  complete?: (system: string, text: string) => Promise<string>;
 }
 
 /** At most `size` holders; waiters (runs that come back from a question) go before new runs. */
@@ -188,6 +196,7 @@ export class RunService {
     return this.queue({
       workspaceId: workspace.id, conversationId, origin: req.origin, ref: req.ref ?? null, prompt: req.prompt,
       attachments: req.attachments?.length ? JSON.stringify(req.attachments) : null, continueSession: req.continueSession === true,
+      title: req.title?.trim() || null, files: req.files?.trim() || null, memory: req.memory !== false,
     });
   }
 
@@ -304,22 +313,31 @@ export class RunService {
     let answer = '';
     let error: string | null = null;
     let harnessRef = row.harnessRef;
+    let workspace: Workspace | null = null;
     try {
-      const workspace = await this.workspaces.byId(row.workspaceId);
+      workspace = await this.workspaces.byId(row.workspaceId);
       if (!workspace) throw new Error(`workspace ${row.workspaceId} not found`);
       fs.mkdirSync(workspace.path, { recursive: true });
       this.emit('run.started', { run: await this.toRun(row) });
       logger.info(`Run [${row.id}] started (${row.origin}${row.ref ? ` ${row.ref}` : ''}) in ${workspace.path}`);
       const conversation = row.conversationId ? await this.conversations.byId(row.conversationId) : null;
       const resume = row.resume || (row.continueSession ? conversation?.harnessRef : null) || undefined;
+      const base = this.opts.systemPrompt?.();
+      const systemPrompt = row.memory && base ? `${base}\n\n${memoryInstructions(workspace.path)}` : base;
+      // A new session in a conversation starts from its summary and its earlier runs; a resumed one has them.
+      const text = row.memory && conversation && !resume
+        ? conversationContext(conversation.summary, await this.earlierRuns(row), row.prompt)
+        : row.prompt;
       const harness = await this.opts.harness();
-      const session = await harness.openSession({ cwd: workspace.path, tools: this.tools(row, live), resume });
+      const session = await harness.openSession({
+        cwd: workspace.path, tools: this.tools(row, live), resume, ...(systemPrompt ? { systemPrompt } : {}),
+      });
       live.session = session;
       harnessRef = session.resumeRef || null;
       await this.db.update(runs).set({ harnessRef }).where(eq(runs.id, row.id));
       const unsubscribe = session.subscribe((event) => this.onHarnessEvent(row.id, live, event));
       try {
-        answer = await this.prompt(session, live, row.prompt, parse<HarnessAttachment[]>(row.attachments, []));
+        answer = await this.prompt(session, live, text, parse<HarnessAttachment[]>(row.attachments, []));
         if ((live.stalled || !answer.trim()) && !live.cancelled && CONSULT.autoEscalate && !row.escalated) {
           const advice = await this.escalate(row.id);
           if (advice) {
@@ -362,6 +380,7 @@ export class RunService {
     } catch (exc: any) {
       logger.error(`Run [${row.id}] not saved: ${exc?.message || exc}`);
     }
+    if (row.memory && workspace) await this.remember(row, workspace, status, answer, error);
     if (status === 'done') logger.info(`Run [${row.id}] done`);
     else logger.warning(`Run [${row.id}] ${status}: ${error}`);
     this.slots.release();
@@ -378,6 +397,61 @@ export class RunService {
       if (live.stalled || live.cancelled) return '';
       throw exc;
     }
+  }
+
+  // The conversation's earlier runs with an answer, oldest first (the last 10).
+  private async earlierRuns(row: RunRow): Promise<HistoryEntry[]> {
+    if (!row.conversationId) return [];
+    const rows = await this.db.select().from(runs)
+      .where(and(eq(runs.conversationId, row.conversationId), lt(runs.id, row.id), eq(runs.status, 'done')))
+      .orderBy(desc(runs.id)).limit(10);
+    return rows.reverse().map((r) => this.historyEntry(r));
+  }
+
+  private historyEntry(r: RunRow, overrides: Partial<HistoryEntry> = {}): HistoryEntry {
+    return {
+      id: r.id, at: r.startedAt || r.createdAt, title: r.title, prompt: r.prompt, status: r.status, answer: r.answer,
+      error: r.error, files: r.files, ...overrides,
+    };
+  }
+
+  // history.md gets the run's line; the conversation's summary takes in the exchange. Before the slot is released:
+  // the summary uses the same model.
+  private async remember(row: RunRow, workspace: Workspace, status: RunStatus, answer: string, error: string | null): Promise<void> {
+    try {
+      appendHistory(workspace.path, this.historyEntry(row, { status, answer, error }));
+    } catch (exc: any) {
+      logger.warning(`Run [${row.id}]: history.md not written: ${exc?.message || exc}`);
+    }
+    if (status !== 'done' || !row.conversationId || !this.opts.complete || !this.opts.config.summaries) return;
+    try {
+      const conversation = await this.conversations.byId(row.conversationId);
+      const summary = await this.opts.complete(SUMMARY_PROMPT, summaryInput(conversation?.summary ?? null, row.prompt, answer));
+      if (summary) {
+        await this.db.update(conversations).set({ summary, updatedAt: new Date() }).where(eq(conversations.id, row.conversationId));
+      }
+    } catch (exc: any) {
+      logger.warning(`Run [${row.id}]: conversation summary not updated: ${exc?.message || exc}`);
+    }
+  }
+
+  /** Earlier runs matching the words of `query`, best first: in the workspace, or everywhere with `allWorkspaces`. */
+  async search(query: string, opts: { workspaceId?: number; excludeRunId?: number; limit?: number } = {}): Promise<Run[]> {
+    const match = ftsQuery(query);
+    if (!match) return [];
+    const limit = Math.min(Math.max(1, opts.limit || 5), 20);
+    const rows = this.db.all<{ id: number }>(sql`
+      SELECT r.id AS id FROM runs_fts JOIN runs r ON r.id = runs_fts.rowid
+      WHERE runs_fts MATCH ${match} AND r.status = 'done'
+        ${opts.workspaceId ? sql`AND r.workspace_id = ${opts.workspaceId}` : sql``}
+        ${opts.excludeRunId ? sql`AND r.id != ${opts.excludeRunId}` : sql``}
+      ORDER BY bm25(runs_fts) LIMIT ${limit}`);
+    const out: Run[] = [];
+    for (const { id } of rows) {
+      const run = await this.get(id);
+      if (run) out.push(run);
+    }
+    return out;
   }
 
   private stall(id: number): void {
@@ -468,6 +542,33 @@ export class RunService {
         required: ['questions'],
       },
       execute: (args, signal) => this.ask(row, live, args, signal),
+    }, {
+      name: 'search_history',
+      description: 'Search the earlier work by words (names, subjects, codes): you get the matching requests, when '
+        + 'they came, your answers and where their files are. Use it when a request refers to something earlier.',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: 'The words to look for' },
+          limit: { type: 'number', description: 'How many results, at most 20 (default 5)' },
+        },
+        required: ['query'],
+      },
+      execute: async (args) => {
+        const found = await this.search(String(args?.query || ''), {
+          workspaceId: this.opts.config.searchAllWorkspaces ? undefined : row.workspaceId,
+          excludeRunId: row.id,
+          limit: Number(args?.limit) || 5,
+        });
+        if (!found.length) return 'Nothing found.';
+        return found.map((r) => [
+          `run ${r.id} · ${(r.startedAt || r.createdAt).toISOString().slice(0, 16).replace('T', ' ')}`
+            + `${r.workspace.id !== row.workspaceId ? ` · ${r.workspace.name}` : ''} · ${r.title || r.prompt.split('\n')[0].slice(0, 120)}`,
+          `  request: ${r.prompt.slice(0, 600)}`,
+          `  answer: ${r.answer.slice(0, 1200)}`,
+          ...(r.files ? [`  files: ${path.join(r.workspace.path, r.files)}`] : []),
+        ].join('\n')).join('\n\n');
+      },
     }];
     if (CONSULT.enabled) {
       tools.push({
@@ -563,7 +664,7 @@ export class RunService {
       const id = await this.queue({
         workspaceId: asked.workspaceId, conversationId: asked.conversationId, origin: asked.origin, ref: asked.ref,
         prompt: `Earlier you asked the owner, and the work stopped before the answer came.\n\n${formatAnswers(questions, clean.length ? clean : null)}\n\nContinue the task.`,
-        resume: asked.harnessRef, parentRunId: asked.id,
+        resume: asked.harnessRef, parentRunId: asked.id, title: asked.title, files: asked.files, memory: asked.memory,
       });
       logger.info(`Run [${asked.id}]: the owner answered after a restart, run [${id}] continues it`);
     }
@@ -628,7 +729,7 @@ export class RunService {
     return {
       id: row.id, status: row.status as RunStatus, origin: row.origin, ref: row.ref,
       workspace: ws ? toWorkspace(ws) : { id: row.workspaceId, key: '', name: '', path: '' },
-      conversationId: row.conversationId, prompt: row.prompt, answer: row.answer || '', error: row.error,
+      conversationId: row.conversationId, prompt: row.prompt, title: row.title, files: row.files, answer: row.answer || '', error: row.error,
       parentRunId: row.parentRunId, createdAt: row.createdAt, startedAt: row.startedAt, finishedAt: row.finishedAt,
     };
   }
