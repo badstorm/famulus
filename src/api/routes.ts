@@ -15,7 +15,7 @@ import { HISTORY_FILE, NOTES_FILE } from '../runs/memory';
 import { loadSkillsFromDir, userSkillsDir } from '../utils/skills';
 import { logger } from '../utils/logger';
 import { DeviceTokens, type DeviceToken } from './tokens';
-import type { RunService } from '../runs/service';
+import { RunBusyError, type RunService } from '../runs/service';
 import type { RunSummary } from '../runs/types';
 
 export interface ApiOptions {
@@ -211,9 +211,25 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
   });
 
   app.get('/runs/:id', async (request) => {
-    const run = await runs().get(intParam((request.params as any).id, 'id'));
+    const id = intParam((request.params as any).id, 'id');
+    const run = await runs().get(id);
     if (!run) throw notFound('run');
-    return run;
+    return { ...run, children: await runs().children(id) };
+  });
+
+  // The owner writes about a finished run: a child run continues it, and its module delivers the new result.
+  app.post('/runs/:id/follow-up', async (request: FastifyRequest & { device?: DeviceToken }, reply) => {
+    const id = intParam((request.params as any).id, 'id');
+    const prompt = String((request.body as any)?.prompt || '').trim();
+    if (!prompt) throw bad('prompt is needed');
+    try {
+      const child = await runs().followUp(id, { prompt, requester: `device:${request.device?.id ?? ''}` });
+      if (child === null) throw notFound('run');
+      return reply.code(201).send({ id: child });
+    } catch (exc) {
+      if (exc instanceof RunBusyError) throw new HttpError(409, exc.message);
+      throw exc;
+    }
   });
 
   app.get('/runs/:id/events', async (request) => {
