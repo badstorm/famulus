@@ -1,6 +1,7 @@
 // The files of a workspace, as the client API shows them: what a run wrote, a folder, one file to download, and the
 // files sent with a request. Everything stays inside the workspace: a path that leaves it, also through a symlink,
 // is refused. Hidden files (the harness sessions in .famulus) and the workspace's memory are not shown.
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { HarnessAttachment } from '../types/harness';
@@ -73,21 +74,31 @@ function walk(root: string, dir: string, out: WorkspaceFile[], budget: { left: n
   }
 }
 
-/**
- * The files a run wrote: anywhere in its workspace (the agent works from its root), modified between the run's
- * creation and just after its end. What a module put there before queueing it (an email and its attachments, the
- * files sent with a request) is input, not output.
- */
-export function runWrittenFiles(workspacePath: string, run: { createdAt: Date; finishedAt: Date | null }): WorkspaceFile[] {
+/** Every file of a workspace, hidden ones and its memory left out: walk it once to look at several of its runs. */
+export function workspaceFiles(workspacePath: string): WorkspaceFile[] {
   const root = resolveInside(workspacePath, '');
   if (!root) return [];
   const all: WorkspaceFile[] = [];
   walk(root, root, all, { left: MAX_WALK });
+  return all;
+}
+
+// The files sent with a request or a follow-up (see uploadFolder): always input, whatever their time says.
+const UPLOADED = /^(request|follow-up)-\d{8}T\d{6}-[0-9a-f]{4}\/attachments\//;
+
+/**
+ * The files a run wrote: anywhere in its workspace (the agent works from its root), modified after the run's creation
+ * and up to just after its end. What a module put there before queueing it (an email and its attachments, the files
+ * sent with a request) is input, not output. A file's time can be a few milliseconds off the clock either way, so the
+ * files sent with a request or a follow-up are left out by their folder, not by their time. `all` is the workspace's
+ * files, when they were read already.
+ */
+export function runWrittenFiles(workspacePath: string, run: { createdAt: Date; finishedAt: Date | null }, all?: WorkspaceFile[]): WorkspaceFile[] {
+  all ??= workspaceFiles(workspacePath);
   const from = run.createdAt.getTime();
   const to = run.finishedAt ? run.finishedAt.getTime() + AFTER_END_MS : Infinity;
   return all
-    // Strictly after: a file written in the millisecond the run was created is its input; the run cannot be writing yet.
-    .filter((f) => f.modifiedAt.getTime() > from && f.modifiedAt.getTime() <= to)
+    .filter((f) => !UPLOADED.test(f.path) && f.modifiedAt.getTime() > from && f.modifiedAt.getTime() <= to)
     .sort((a, b) => b.modifiedAt.getTime() - a.modifiedAt.getTime());
 }
 
@@ -161,6 +172,12 @@ export function saveUploads(workspacePath: string, dir: string, uploads: Upload[
     if (u.mimeType.startsWith('image/')) images.push({ mimeType: u.mimeType, data: u.data.toString('base64'), name });
   }
   return { saved, images };
+}
+
+/** A new folder's name for files sent with a request or a follow-up: `<kind>-<UTC time>-<4 hex>`. */
+export function uploadFolder(kind: string): string {
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '');
+  return `${kind}-${stamp}-${crypto.randomBytes(2).toString('hex')}`;
 }
 
 /** The lines a prompt gets about the files sent with it. */

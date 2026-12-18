@@ -10,6 +10,7 @@ import type { AgentHarness, HarnessAttachment, HarnessEvent, HarnessSession, Har
 import { CONSULT } from '../consult/consult';
 import { logger } from '../utils/logger';
 import { Conversations, toWorkspace, Workspaces } from './workspaces';
+import { runWrittenFiles, workspaceFiles, type WorkspaceFile } from './files';
 import {
   appendHistory, conversationContext, ftsQuery, HistoryEntry, memoryInstructions, opening, SUMMARY_PROMPT, summaryInput,
 } from './memory';
@@ -316,13 +317,21 @@ export class RunService {
     const wsIds = [...new Set(rows.map((r) => r.workspaceId))];
     const wsRows = await this.db.select().from(workspaces).where(inArray(workspaces.id, wsIds));
     const wsBy = new Map(wsRows.map((w) => [w.id, w]));
+    // Each workspace is walked once, however many of its runs are listed.
+    const filesBy = new Map<number, WorkspaceFile[]>();
+    const written = (row: RunRow): number => {
+      const ws = wsBy.get(row.workspaceId);
+      if (!ws || !row.startedAt) return 0;
+      if (!filesBy.has(ws.id)) filesBy.set(ws.id, workspaceFiles(ws.path));
+      return runWrittenFiles(ws.path, row, filesBy.get(ws.id)).length;
+    };
     return rows.map((row) => {
       const ws = wsBy.get(row.workspaceId);
       return {
         id: row.id, status: row.status as RunStatus, origin: row.origin, title: row.title,
         request: opening(row.prompt, 200), answer: opening(row.answer, 200), error: row.error, requester: row.requester,
         workspace: { id: row.workspaceId, key: ws?.key || '', name: ws?.name || '' },
-        parentRunId: row.parentRunId, openRequests: openBy.get(row.id) || 0, decision: decisions.get(row.id) || null,
+        parentRunId: row.parentRunId, openRequests: openBy.get(row.id) || 0, written: written(row), decision: decisions.get(row.id) || null,
         createdAt: row.createdAt, startedAt: row.startedAt, finishedAt: row.finishedAt,
       };
     });
@@ -378,7 +387,10 @@ export class RunService {
    * delivers the result the same way (an email's reply is asked for approval again). The parent's open requests are
    * cancelled: the new version replaces the one waiting. Null when there is no such run.
    */
-  async followUp(id: number, request: { prompt: string; requester?: string | null }): Promise<number | null> {
+  async followUp(
+    id: number,
+    request: { prompt: string; requester?: string | null; attachments?: HarnessAttachment[] },
+  ): Promise<number | null> {
     await this.start();
     const prompt = String(request.prompt || '').trim();
     if (!prompt) throw new Error('a follow-up needs a prompt');
@@ -399,6 +411,7 @@ export class RunService {
       prompt: `The owner follows up on this work:\n\n${prompt}${file}`,
       resume: parent.harnessRef, parentRunId: parent.id, title: parent.title, files: parent.files, memory: parent.memory,
       requester: request.requester ?? null, principal: parent.principal, answerFile: parent.answerFile,
+      attachments: request.attachments?.length ? JSON.stringify(request.attachments) : null,
     });
     if (open.length) logger.info(`Run [${id}]: ${open.length} open request(s) cancelled by the follow-up run [${child}]`);
     return child;
