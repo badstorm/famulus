@@ -11,7 +11,7 @@ own license; their license texts ship inside the image with the packages (`/usr/
 | pi (`@earendil-works/pi-coding-agent`, `pi-ai`, `pi-telemetry`) | MIT | the pi authors — github.com/earendil-works/pi | the agent |
 | PI Web (`@jmfederico/pi-web`) | MIT | © 2026 Federico Jaramillo Martinez — github.com/jmfederico/pi-web | agent workspace and sessions |
 | Node.js 22, Debian trixie base | MIT and Debian package licenses | the Node.js and Debian projects | runtime |
-| PGlite (`@electric-sql/pglite`) | Apache-2.0 or PostgreSQL License; the PostgreSQL it compiles: PostgreSQL License | ElectricSQL — github.com/electric-sql/pglite; the PostgreSQL Global Development Group | embedded database |
+| better-sqlite3, SQLite | MIT; SQLite: public domain | Joshua Wise — github.com/WiseLibs/better-sqlite3; the SQLite developers | the agent's database |
 | tini, ripgrep, fd | MIT; MIT/Unlicense; MIT/Apache-2.0 | Debian packages | init, search tools for pi |
 
 ## Document tools (`tools/`)

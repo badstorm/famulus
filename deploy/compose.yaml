@@ -1,4 +1,4 @@
-# Local stack: Malleus (engine) + Postgres + two agents sharing them.
+# Local stack: Malleus (engine) + two agents sharing it. Each agent keeps its own database in its /data.
 # One agent = one service: copy a famulus-* block to add another.
 #   podman compose -f deploy/compose.yaml up -d
 services:
@@ -11,31 +11,14 @@ services:
       MALLEUS_PORT: "8090"  # agents use http://malleus:8090/v1
     volumes: ["/srv/models:/models:ro"]
 
-  postgres:
-    image: docker.io/library/postgres:17
-    environment:
-      POSTGRES_USER: famulus
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
-    volumes:
-      - ./data/postgres:/var/lib/postgresql/data
-      - ./postgres-init.sql:/docker-entrypoint-initdb.d/famulus.sql:ro  # one database per agent
-
   famulus-sales:
     image: ghcr.io/duckpage/famulus:latest
-    depends_on: [malleus, postgres]
-    environment:
-      DB_HOST: postgres
-      DB_NAME: famulus_sales
-      DB_PASSWORD: ${POSTGRES_PASSWORD}
+    depends_on: [malleus]
     volumes: ["./data/sales:/data", "./projects/sales:/projects"]
     ports: ["127.0.0.1:3001:3000"]
 
   famulus-support:
     image: ghcr.io/duckpage/famulus:latest
-    depends_on: [malleus, postgres]
-    environment:
-      DB_HOST: postgres
-      DB_NAME: famulus_support
-      DB_PASSWORD: ${POSTGRES_PASSWORD}
+    depends_on: [malleus]
     volumes: ["./data/support:/data", "./projects/support:/projects"]
     ports: ["127.0.0.1:3002:3000"]

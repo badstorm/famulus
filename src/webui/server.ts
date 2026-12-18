@@ -9,8 +9,7 @@ import * as fs from 'fs';
 import { logger } from '../utils/logger';
 import { nunjucksView } from './nunjucks-view';
 import { FileSessionStore } from './session-store';
-import { PostgresSessionStore } from './session-store';
-import { PostgresAuthStore, FileAuthStore, AuthStore, WebuiDatabaseConfig } from './auth/store';
+import { FileAuthStore, AuthStore } from './auth/store';
 import { loginController } from './auth/login.controller';
 import * as crypto from 'crypto';
 import { dataDir } from '../utils/data-path';
@@ -37,8 +36,6 @@ export interface ServerOptions {
   staticDir?: string | string[];
   /** Environment: 'development' or 'production' */
   env?: string;
-  /** The database shared with DatabaseModule; without db_host, the embedded one. */
-  database?: WebuiDatabaseConfig | null;
   /** Static dir of each module, served under /static/modules/<name>/. */
   moduleStatic?: Record<string, string>;
 }
@@ -61,19 +58,9 @@ export async function createServer(options: ServerOptions = {}): Promise<Fastify
   // --- Auth e session management ---
   const sessionSecret = options.sessionSecret || process.env.WEBUI_SESSION_SECRET || persistentSessionSecret();
 
-  let authStore: AuthStore = new FileAuthStore();
-  let sessionStore: any = new FileSessionStore();
-  let postgresAuthStore: PostgresAuthStore | null = null;
-  try {
-    postgresAuthStore = new PostgresAuthStore(options.database);
-    await postgresAuthStore.init();
-    authStore = postgresAuthStore;
-    sessionStore = new PostgresSessionStore(postgresAuthStore.pool);
-  } catch (err) {
-    await postgresAuthStore?.close().catch(() => {});
-    postgresAuthStore = null;
-    logger.warning(`Web UI: database for auth/sessions not available, falling back to files: ${err}`);
-  }
+  // Files in the data directory: the Web UI leaves the core (duckpage/famulus#21), its tables did not move to Drizzle.
+  const authStore: AuthStore = new FileAuthStore();
+  const sessionStore: any = new FileSessionStore();
   loginController.useStore(authStore);
 
   await app.register(fastifySession, {
@@ -88,10 +75,6 @@ export async function createServer(options: ServerOptions = {}): Promise<Fastify
     },
     saveUninitialized: false,
     rolling: true,
-  });
-
-  app.addHook('onClose', async () => {
-    await postgresAuthStore?.close();
   });
 
   // --- Template engine: Nunjucks (custom plugin for full {% include %} support) ---

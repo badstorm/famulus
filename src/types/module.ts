@@ -4,7 +4,7 @@ import { BaseAiClient, AiResponse } from './ai';
 import { agentDataDir } from '../utils/data-path';
 import { WorkspaceRef } from './workspace';
 import type { AgentHarness } from './harness';
-import type { PgDatabase } from 'drizzle-orm/pg-core';
+import type { Db } from '../db/sqlite';
 
 /** What a task receives: the config and the AI client, plus whatever the trigger adds. */
 export interface TaskContext {
@@ -112,7 +112,7 @@ export interface ModuleContext {
   runPipeline<T extends PipelineContext>(name: string, ctx: T): Promise<{ error?: any }>;
   agent: any;
   /** Drizzle on the agent's database, once the database module is set up (declare dependsOn: ['database']). */
-  readonly db: PgDatabase<any, any> | null;
+  readonly db: Db | null;
 }
 
 // Optional members, declared here so a module may implement them as a property or an accessor.

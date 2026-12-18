@@ -131,7 +131,6 @@ export async function createWebUiServer(options: WebUiOptions = {}): Promise<Web
     staticDir: [...asList(options.staticDir), ...projectStatic],
     moduleStatic,
     env: options.env,
-    database: webUiConfig?.processing,
   });
 
   // --- Branding (global Nunjucks: branding.app_name, footer, logo, colori) ---

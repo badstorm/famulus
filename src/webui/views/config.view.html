@@ -190,34 +190,7 @@
           <input type="number" class="form-control" name="processing_poll_interval_seconds" value="{{ (form.processing or {}).poll_interval_seconds or 300 }}">
         </div>
       </div>
-      <div class="form-check mb-1">
-        <input class="form-check-input" type="checkbox" name="has_processing" value="1" id="has_processing"
-               {% if (form.processing or {}).db_host %}checked{% endif %} data-toggle-section="processing-section">
-        <label class="form-check-label" for="has_processing">Usa un server PostgreSQL esterno</label>
-      </div>
-      <p class="form-text mb-3">Senza server esterno coda task, attività e utenti della Web UI stanno nel database integrato (PGlite) in <code>/data/db</code>. Il server esterno serve quando più agenti condividono lo stesso PostgreSQL.</p>
-      <div class="row g-3" id="processing-section">
-        <div class="col-md-3">
-          <label class="form-label">DB host</label>
-          <input type="text" class="form-control" name="processing_db_host" value="{{ (form.processing or {}).db_host }}">
-        </div>
-        <div class="col-md-2">
-          <label class="form-label">DB port</label>
-          <input type="number" class="form-control" name="processing_db_port" value="{{ (form.processing or {}).db_port or 5432 }}">
-        </div>
-        <div class="col-md-2">
-          <label class="form-label">DB name</label>
-          <input type="text" class="form-control" name="processing_db_name" value="{{ (form.processing or {}).db_name }}">
-        </div>
-        <div class="col-md-2">
-          <label class="form-label">DB user</label>
-          <input type="text" class="form-control" name="processing_db_user" value="{{ (form.processing or {}).db_user }}">
-        </div>
-        <div class="col-md-4">
-          <label class="form-label">DB password</label>
-          <input type="password" class="form-control" name="processing_db_password" value="{{ (form.processing or {}).db_password }}" autocomplete="new-password">
-        </div>
-      </div>
+      <p class="form-text mb-3">Coda dei task e attività stanno nel database SQLite dell'agente, <code>/data/famulus.db</code>.</p>
       <div class="mt-3 d-flex gap-2" id="config-submit-row">
         <button class="btn btn-primary" type="submit">Salva e riavvia</button>
       </div>

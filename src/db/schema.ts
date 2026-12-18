@@ -1,9 +1,13 @@
-// The core's tables. A change here is followed by `npm run db:generate`, which writes the migration into drizzle/.
-import { index, integer, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core';
+// The core's tables. A change here is followed by `npm run db:generate <name>`, which writes the migration into drizzle/.
+import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+
+// Milliseconds since the epoch, read back as a Date.
+const time = (name: string) => integer(name, { mode: 'timestamp_ms' });
+const now = () => new Date();
 
 /** The task queue: work a trigger enqueued, run by the agent loop one at a time. */
-export const agentTasks = pgTable('agent_tasks', {
-  id: serial('id').primaryKey(),
+export const agentTasks = sqliteTable('agent_tasks', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
   kind: text('kind').notNull(),
   reference: text('reference').notNull(),
   status: text('status').notNull().default('pending'),
@@ -16,15 +20,15 @@ export const agentTasks = pgTable('agent_tasks', {
   workspaceProjectId: text('workspace_project_id'),
   workspaceId: text('workspace_id'),
   workspacePath: text('workspace_path'),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  startedAt: timestamp('started_at', { withTimezone: true }),
-  finishedAt: timestamp('finished_at', { withTimezone: true }),
+  createdAt: time('created_at').notNull().$defaultFn(now),
+  startedAt: time('started_at'),
+  finishedAt: time('finished_at'),
 }, (t) => [index('idx_tasks_status').on(t.status)]);
 
 /** Every cloud consultation, allowed or refused. */
-export const consultations = pgTable('consultations', {
-  id: serial('id').primaryKey(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+export const consultations = sqliteTable('consultations', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  createdAt: time('created_at').notNull().$defaultFn(now),
   source: text('source').notNull(),
   session: text('session'),
   status: text('status').notNull(),

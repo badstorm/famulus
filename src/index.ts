@@ -286,8 +286,8 @@ export { DatabaseModule } from './modules/database';
 export type { EnqueueOptions } from './modules/database';
 export { agentTasks, consultations } from './db/schema';
 export { migrationsTable } from './db/migrate';
-export { affected } from './db/drizzle';
-export type { Db } from './db/drizzle';
+export { affected, dbFile } from './db/sqlite';
+export type { Db } from './db/sqlite';
 export { registerStatusProvider, unregisterStatusProvider } from './webui';
 export type { ServiceStatus } from './webui';
 export {

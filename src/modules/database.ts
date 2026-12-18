@@ -1,12 +1,13 @@
-import { Pool } from 'pg';
-import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm';
-import { acquirePool, describeDb, releasePool } from '../db/pool';
-import { affected, Db, drizzleFor } from '../db/drizzle';
+import * as fs from 'fs';
+import * as path from 'path';
+import { and, desc, eq, inArray, lt, lte, sql } from 'drizzle-orm';
+import { affected, Db, dbFile, openDb } from '../db/sqlite';
 import { agentTasks, consultations } from '../db/schema';
 import { CORE_MIGRATIONS, runMigrations } from '../db/migrate';
-import { BaseModule, TaskRegistry } from '../types/module';
+import { BaseModule } from '../types/module';
 import { logger } from '../utils/logger';
-import { ACTIVITY_REGISTRY, KIND_LLM, STATUS_DONE, STATUS_ERROR } from '../activity';
+import { dataDir } from '../utils/data-path';
+import { ACTIVITY_REGISTRY } from '../activity';
 import { WorkspaceRef } from '../types/workspace';
 
 /** What a trigger enqueues besides kind and reference. */
@@ -16,9 +17,7 @@ export interface EnqueueOptions {
   workspace?: WorkspaceRef;
 }
 
-// Tables of a 0.1 database, created before migrations existed.
-const LEGACY_TABLES = ['agent_tasks', 'consultations', 'processing_log'];
-const LEGACY_SCHEMA = 'legacy_v01';
+const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000);
 
 export class ProcessingStats {
   constructor(
@@ -36,12 +35,12 @@ export class ProcessingStats {
 
 export class DatabaseModule extends BaseModule {
   name = 'database';
-  description = 'Task queue, activity log and Web UI users (PostgreSQL, or embedded PGlite)';
-  // Always loaded: without processing.db_host the data goes to the embedded database.
+  description = 'Task queue and activity log, in the SQLite database of the data directory';
+  // Always loaded: every agent has its database.
   requiredConfig: string[] = [];
 
-  private pool: Pool = null as any;
-  /** The Drizzle instance on the core's pool; modules get it as ctx.db. */
+  private close: (() => void) | null = null;
+  /** Drizzle on the agent's database; modules get it as ctx.db. */
   db: Db = null as any;
   MAX_RETRIES = 5;
   PROCESSING_TIMEOUT_MINUTES = 10;
@@ -51,18 +50,21 @@ export class DatabaseModule extends BaseModule {
   /** Migrations folders of the other modules, by module name: applied at setup, before those modules start. */
   moduleMigrations = new Map<string, string>();
 
-  async setup(config: any): Promise<void> {
-    const pconf = config.processing;
-    logger.info(`Connecting to ${describeDb(pconf)}`);
-    this.pool = await acquirePool(pconf, 20);
-    const { db, migrate } = await drizzleFor(this.pool);
-    this.db = db;
+  async setup(): Promise<void> {
+    const file = dbFile();
+    const opened = openDb(file);
+    this.db = opened.db;
+    this.close = opened.close;
+    logger.info(`Database: ${file}`);
+    const legacy = path.join(dataDir(), 'db');
+    if (fs.existsSync(path.join(legacy, 'PG_VERSION'))) {
+      logger.warning(`Database: ${legacy} holds a Famulus 0.1 database (PGlite); it is not read, the agent starts with an empty queue`);
+    }
 
-    // Awaited: the first tick must not run before the tables exist.
-    await this.setAsideLegacyTables();
-    await runMigrations(this.db, migrate, CORE_MIGRATIONS, 'core');
+    // Before anything reads the database: the first tick must not run before the tables exist.
+    runMigrations(this.db, CORE_MIGRATIONS, 'core');
     for (const [owner, folder] of this.moduleMigrations) {
-      await runMigrations(this.db, migrate, folder, owner);
+      runMigrations(this.db, folder, owner);
       logger.info(`Database: migrations of [${owner}] applied`);
     }
     await this.recoverOrphanedRuns();
@@ -70,32 +72,21 @@ export class DatabaseModule extends BaseModule {
     logger.info('Database ready');
   }
 
-  // A 0.1 database has the core's tables but no migrations table: its tables move to a schema of their own, untouched.
-  private async setAsideLegacyTables(): Promise<void> {
-    const migrated = await this.db.execute(sql`SELECT to_regclass('public.__migrations_core') AS t`);
-    if ((migrated as any).rows[0]?.t) return;
-    const found: string[] = [];
-    for (const table of LEGACY_TABLES) {
-      const r = await this.db.execute(sql`SELECT to_regclass(${'public.' + table}) AS t`);
-      if ((r as any).rows[0]?.t) found.push(table);
-    }
-    if (!found.length) return;
-    await this.db.execute(sql.raw(`CREATE SCHEMA IF NOT EXISTS ${LEGACY_SCHEMA}`));
-    for (const table of found) await this.db.execute(sql.raw(`ALTER TABLE public.${table} SET SCHEMA ${LEGACY_SCHEMA}`));
-    logger.warning(`Database: tables of a Famulus 0.1 database moved to schema ${LEGACY_SCHEMA} (${found.join(', ')}); the agent starts with an empty queue`);
-  }
-
   // At start no 'running' task can really be running: a previous process died halfway.
   private async recoverOrphanedRuns(): Promise<void> {
     const res = await this.db.update(agentTasks)
-      .set({ status: 'error', errorMessage: 'interrupted by a restart', finishedAt: sql`NOW()` })
+      .set({ status: 'error', errorMessage: 'interrupted by a restart', finishedAt: new Date() })
       .where(eq(agentTasks.status, 'running'));
     if (affected(res)) logger.warning(`Database: ${affected(res)} task(s) left running by a previous process marked as failed`);
   }
 
   teardown(): void {
-    releasePool(this.pool).catch((err) => logger.warning(`Database: close failed: ${err}`));
-    this.pool = null as any;
+    try {
+      this.close?.();
+    } catch (err) {
+      logger.warning(`Database: close failed: ${err}`);
+    }
+    this.close = null;
     this.db = null as any;
   }
 
@@ -115,18 +106,18 @@ export class DatabaseModule extends BaseModule {
 
   /** Marks one task as running (see ActivityRegistry.startRunning). */
   async dequeueTaskById(taskId: number): Promise<void> {
-    await this.db.update(agentTasks).set({ status: 'running', startedAt: sql`NOW()` }).where(eq(agentTasks.id, taskId));
+    await this.db.update(agentTasks).set({ status: 'running', startedAt: new Date() }).where(eq(agentTasks.id, taskId));
   }
 
   async dequeueTask(): Promise<Record<string, any> | null> {
     await this.db.update(agentTasks)
-      .set({ status: 'error', errorMessage: 'timeout: stuck in running', finishedAt: sql`NOW()` })
-      .where(and(eq(agentTasks.status, 'running'), lt(agentTasks.startedAt, sql`NOW() - INTERVAL '30 minutes'`)));
+      .set({ status: 'error', errorMessage: 'timeout: stuck in running', finishedAt: new Date() })
+      .where(and(eq(agentTasks.status, 'running'), lt(agentTasks.startedAt, minutesAgo(30))));
 
     const next = this.db.select({ id: agentTasks.id }).from(agentTasks)
       .where(eq(agentTasks.status, 'pending')).orderBy(agentTasks.id).limit(1);
     const [row] = await this.db.update(agentTasks)
-      .set({ status: 'running', startedAt: sql`NOW()` })
+      .set({ status: 'running', startedAt: new Date() })
       .where(eq(agentTasks.id, sql`(${next})`))
       .returning();
     if (!row) return null;
@@ -155,8 +146,8 @@ export class DatabaseModule extends BaseModule {
 
   async finishTask(taskId: number, status: string, error?: string): Promise<void> {
     await this.db.update(agentTasks).set(status === 'error'
-      ? { status, errorMessage: error ?? null, retryCount: sql`${agentTasks.retryCount} + 1`, finishedAt: sql`NOW()` }
-      : { status, errorMessage: null, finishedAt: sql`NOW()` },
+      ? { status, errorMessage: error ?? null, retryCount: sql`${agentTasks.retryCount} + 1`, finishedAt: new Date() }
+      : { status, errorMessage: null, finishedAt: new Date() },
     ).where(eq(agentTasks.id, taskId));
   }
 
@@ -221,7 +212,7 @@ export class DatabaseModule extends BaseModule {
 
   // Task queue counters (pending / running / done / error).
   async getStats(): Promise<ProcessingStats> {
-    const rows = await this.db.select({ status: agentTasks.status, n: sql<number>`COUNT(*)::int` })
+    const rows = await this.db.select({ status: agentTasks.status, n: sql<number>`COUNT(*)` })
       .from(agentTasks).groupBy(agentTasks.status);
     const counts: Record<string, number> = {};
     for (const row of rows) counts[row.status] = row.n;
@@ -233,7 +224,7 @@ export class DatabaseModule extends BaseModule {
   async cleanupOldRecords(days: number): Promise<number> {
     const res = await this.db.delete(agentTasks).where(and(
       inArray(agentTasks.status, ['done', 'error']),
-      lt(agentTasks.finishedAt, sql`NOW() - (${days} * INTERVAL '1 day')`),
+      lte(agentTasks.finishedAt, minutesAgo(days * 24 * 60)),
     ));
     return affected(res);
   }

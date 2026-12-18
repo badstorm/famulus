@@ -29,8 +29,8 @@ files are served under `/static/modules/<name>/`. `famulus new module` starts on
 
 A module that keeps data declares its tables with [Drizzle](https://orm.drizzle.team) and ships their migrations:
 
-1. the schema in the module (`src/schema.ts`, `pgTable(...)` from `drizzle-orm/pg-core`), and a `drizzle.config.ts`
-   with `dialect: 'postgresql'` and `out: './drizzle'`;
+1. the schema in the module (`src/schema.ts`, `sqliteTable(...)` from `drizzle-orm/sqlite-core`), and a `drizzle.config.ts`
+   with `dialect: 'sqlite'` and `out: './drizzle'`;
 2. `npx drizzle-kit generate --name <change>` after every change of the schema; the `drizzle/` folder goes in the
    package (`files`) and in `package.json`: `"famulus": { "module": "dist/index.js", "migrations": "drizzle" }`;
 3. `dependsOn: ['database']`, then `ctx.db` in `setup()` is the Drizzle instance:
@@ -38,7 +38,7 @@ A module that keeps data declares its tables with [Drizzle](https://orm.drizzle.
 
 The core applies a module's migrations when the database starts, before the module's setup, and records them in a
 table of their own (`__migrations_<package name>`), so the numbering of a module never collides with the core's or
-another module's. The same code runs on PostgreSQL and on the embedded PGlite.
+another module's. The database is the agent's SQLite file (`/data/famulus.db`).
 
 Tasks go in the queue with `ctx.modules.get('database').enqueueTask(kind, reference, { payload, workspace })`; what
 the task needs (an email UID, a record id) goes in its payload.

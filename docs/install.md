@@ -51,11 +51,11 @@ core checkout instead of the core on npm.
 
 On first start the container copies the project's `config/config.yaml` to `data/config/config.yaml`. Set the
 model server and the modules' sections there or from the Web UI (`/config`), then restart. Every
-setting is described in [Configuration](configuration.md). The queue and the Web UI users go to an embedded
-database in `data/db`: no PostgreSQL to install ([Database](configuration.md#database)).
+setting is described in [Configuration](configuration.md). The queue and the activity go to the agent's SQLite
+database, `data/famulus.db`: nothing to install ([Database](configuration.md#database)).
 
 ## Several agents, production
 
-- **Several agents with Malleus and PostgreSQL**: [deploy/compose.yaml](../deploy/compose.yaml).
+- **Several agents sharing one Malleus**: [deploy/compose.yaml](../deploy/compose.yaml).
 - **Production (rootless Podman, systemd)**: [deploy/famulus@.container](../deploy/famulus@.container), one instance
   per agent — `systemctl --user start famulus@sales famulus@support`.
