@@ -10,6 +10,7 @@ const NPM = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
 /** Config sections of the official modules, added to a new project's config.yaml. */
 const OFFICIAL_SECTIONS: Record<string, string> = {
+  pi: '', // the agent harness: no section of its own, it reads ai:
   odoo: `# @duckpage/famulus-odoo: stays off while url is empty.
 odoo:
   url: ""              # e.g. "http://odoo:8069"
@@ -57,6 +58,8 @@ chat:
 export interface InitOptions {
   /** Official module short names (odoo, email, chat) or package names. */
   modules: string[];
+  /** The agent harness, listed first: an official short name or a package name; "none" for no harness. Default: pi. */
+  harness?: string;
   /** Checkout of the modules repository: official modules are packed into vendor/ instead of coming from npm. */
   modulesFrom?: string;
   /** Checkout of the core: packed into vendor/ instead of coming from npm. */
@@ -160,7 +163,9 @@ export function initProject(dir: string, opts: InitOptions): void {
   pkg.devDependencies['@types/node'] = pkg.devDependencies['@types/node'] || CORE_PKG.devDependencies?.['@types/node'] || '^22';
 
   const sections: string[] = [];
-  for (const spec of opts.modules) {
+  const harness = opts.harness ?? 'pi';
+  const specs = harness === 'none' ? opts.modules : [harness, ...opts.modules.filter((m) => packageName(m) !== packageName(harness))];
+  for (const spec of specs) {
     const pkgName = packageName(spec);
     const short = officialShort(pkgName);
     if (opts.modulesFrom && pkgName.startsWith(OFFICIAL_PREFIX)) {

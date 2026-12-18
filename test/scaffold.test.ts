@@ -13,7 +13,7 @@ test('init with short names writes the @duckpage packages and their sections', (
   const dir = path.join(tmp(), 'agent');
   initProject(dir, { modules: ['email', 'odoo', 'chat'], install: false });
   const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
-  assert.deepEqual(pkg.famulus.modules, ['@duckpage/famulus-email', '@duckpage/famulus-odoo', '@duckpage/famulus-chat']);
+  assert.deepEqual(pkg.famulus.modules, ['@duckpage/famulus-pi', '@duckpage/famulus-email', '@duckpage/famulus-odoo', '@duckpage/famulus-chat']);
   assert.equal(pkg.devDependencies['@duckpage/famulus'], `^${core.version}`);
   const config = fs.readFileSync(path.join(dir, 'config', 'config.yaml'), 'utf8');
   for (const section of ['mail:', 'odoo:', 'chat:']) assert.match(config, new RegExp(`^${section}`, 'm'));
@@ -21,9 +21,17 @@ test('init with short names writes the @duckpage packages and their sections', (
 
 test('init accepts the old names', () => {
   const dir = path.join(tmp(), 'agent');
-  initProject(dir, { modules: ['notify', '@famulus/odoo'], install: false });
+  initProject(dir, { modules: ['notify', '@famulus/odoo'], harness: 'none', install: false });
   const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
   assert.deepEqual(pkg.famulus.modules, ['@duckpage/famulus-chat', '@duckpage/famulus-odoo']);
+});
+
+test('init lists the harness first, once, and adds no config section for it', () => {
+  const dir = path.join(tmp(), 'agent');
+  initProject(dir, { modules: ['chat', 'pi'], install: false });
+  const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+  assert.deepEqual(pkg.famulus.modules, ['@duckpage/famulus-pi', '@duckpage/famulus-chat']);
+  assert.equal(pkg.dependencies['@duckpage/famulus-pi'], `^${core.version}`);
 });
 
 test('the project image starts from the published core image at the core version', () => {
@@ -37,7 +45,7 @@ test('--modules-from names both folders it looked for', () => {
   const dir = path.join(tmp(), 'agent');
   const empty = tmp();
   assert.throws(
-    () => initProject(dir, { modules: ['chat'], modulesFrom: empty, install: false }),
+    () => initProject(dir, { modules: ['chat'], harness: 'none', modulesFrom: empty, install: false }),
     (err: any) => err.message.includes(`${path.sep}chat`) && err.message.includes(`${path.sep}famulus-chat`),
   );
 });

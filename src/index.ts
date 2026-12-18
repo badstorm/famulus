@@ -211,11 +211,13 @@ program
   .command('init <dir>')
   .description('Create a project: package.json with its modules, config, skills, views, branding, Containerfile')
   .option('-m, --modules <list>', 'Modules, comma separated (odoo, email, chat or package names)', '')
+  .option('--harness <name>', 'Agent harness (pi, a package name, or none)', 'pi')
   .option('--modules-from <dir>', 'Checkout of the modules repository: pack the official modules into vendor/')
   .option('--core-from <dir>', 'Checkout of the core: pack it into vendor/')
   .option('--no-install', 'Do not run npm install')
   .action(cliAction((dir: string, options: any) => initProject(dir, {
     modules: String(options.modules || '').split(',').map((s: string) => s.trim()).filter(Boolean),
+    harness: options.harness,
     modulesFrom: options.modulesFrom,
     coreFrom: options.coreFrom,
     install: options.install !== false,
@@ -264,6 +266,11 @@ export type {
 export type { FastifyInstance as WebUiApp, FastifyRequest, FastifyReply } from 'fastify';
 export { BaseAiClient, extractJson, extractSection, attachmentSection } from './types/ai';
 export type { AiResponse, AiOptions } from './types/ai';
+export { HarnessAiClient, NO_HARNESS } from './ai/harness-client';
+export type {
+  AgentHarness, HarnessContext, HarnessSession, HarnessSessionOptions, HarnessEvent, HarnessListener, HarnessAttachment, HarnessModel,
+} from './types/harness';
+export { resolveEsmEntry, getDynamicImport } from './utils/esm';
 export { ConfigLoader } from './config';
 export type { Config, AiConfig, ProcessingConfig } from './config';
 export { logger } from './utils/logger';

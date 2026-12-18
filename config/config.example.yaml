@@ -2,7 +2,7 @@
 # (seeded from this file on first start). Environment variables override it (see docs/configuration.md).
 
 ai:
-  provider: "pi"
+  provider: "pi"                  # the agent harness, when the project has more than one
   # malleus (default: https://github.com/duckpage/malleus) or openai: any OpenAI-compatible
   # server (llama.cpp, vLLM, Ollama...). With Malleus the Web UI shows the model's status.
   engine: "malleus"

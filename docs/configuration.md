@@ -6,7 +6,7 @@ documents every key of the core). The Web UI edits it at `/config`; restart afte
 
 | section | what it sets |
 |---|---|
-| `ai` | the model server (`openai_base_url`, `openai_model_id`, ...), the system prompt, the language; `ai.cloud` for [cloud consult](cloud-consult.md) |
+| `ai` | the agent harness (`provider`, when there are several), the model server (`openai_base_url`, `openai_model_id`, ...), the system prompt, the language; `ai.cloud` for [cloud consult](cloud-consult.md) |
 | `processing` | the poll interval and the [database](#database) (state, queue, Web UI users) |
 | `webui` | the Web UI, and its home page (PI Web) |
 | `piweb` | PI Web: projects root, session timeouts, how long a question waits for the owner, the agent's shell timeout |

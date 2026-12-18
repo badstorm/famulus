@@ -12,6 +12,7 @@ peer dependency that always resolves to the running core.
 | member | what it is for |
 |---|---|
 | `name`, `description`, `requiredConfig`, `isAvailable(config)` | when the module is on (usually: its config section is present) |
+| `harness` | the agent harness the module provides (`AgentHarness`, see below) |
 | `dependsOn` | modules that must be loaded and set up first |
 | `setup(config, ctx)`, `poll()`, `teardown()` | life cycle; `ctx` has the modules, the task registry, the event bus (`task.finished`) and `runPipeline` |
 | `tasks` | queued work, by `kind` (`ctx.modules.get('database').enqueueTask(...)`) |
@@ -23,6 +24,22 @@ peer dependency that always resolves to the running core.
 
 Skills go to every agent project, tools are linked into `/app/tools`, views join the Web UI templates and static
 files are served under `/static/modules/<name>/`. `famulus new module` starts one with all of this in place.
+
+## An agent harness
+
+The core runs every prompt through an agent harness and names none: a module provides one as its `harness`
+member, an object implementing `AgentHarness` from `@duckpage/famulus`.
+
+| method | what it does |
+|---|---|
+| `id` | the harness's name; `ai.provider` picks it when several are loaded, otherwise the only one is used |
+| `initialize(ctx)` | once, before the first session: `ctx.ai` (model server, model, key), `ctx.systemPrompt`, `ctx.dataDir` for its own state |
+| `openSession({ cwd })` | a session working in `cwd`: `prompt(text, attachments)` resolves with the final answer, `subscribe()` streams its events (`text`, `tool_start`, `tool_end`, `end`, `error`), `abort()`, `dispose()` |
+| `testConnection()`, `listModels()` | for `famulus check` and the status |
+
+Tasks keep calling `ctx.ai.analyze(prompt, { cwd })`: each call is one session of the harness. Without a harness the
+agent starts, logs that none is installed, and every prompt fails with the same message.
+[`@duckpage/famulus-pi`](https://github.com/duckpage/famulus-pi) is the reference implementation.
 
 ## Cloud consultations
 
