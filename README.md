@@ -28,9 +28,17 @@ podman run -d --name my-agent -p 127.0.0.1:3000:3000 \
   -v ./data:/data:Z,U -v ./projects:/projects:Z,U my-agent
 ```
 
-Set the model server and the modules in `data/config/config.yaml`, restart, then set the owner's password with
-`podman exec -it my-agent famulus owner password`: the Famulus app and the CLI use the [client API](docs/api.md)
-on port 3000 with a token given for it.
+Then configure it with the [CLI](docs/cli.md) inside the container:
+
+```sh
+podman exec -it my-agent famulus owner password     # the password devices get API tokens with
+podman exec -it my-agent famulus config edit ai     # the model server and model
+podman exec -it my-agent famulus config edit mail   # a module's section
+podman exec -it my-agent famulus restart
+podman exec -it my-agent famulus status
+```
+
+The Famulus app and `famulus login` from another machine use the [client API](docs/api.md) on port 3000.
 
 To build the core and the modules yourself, see [from source](docs/install.md#from-source).
 
@@ -42,6 +50,7 @@ To build the core and the modules yourself, see [from source](docs/install.md#fr
 | [Install](docs/install.md) | npm, from source, first start, several agents, systemd |
 | [Malleus](docs/malleus.md) | using it with Malleus or another OpenAI-compatible server |
 | [Projects](docs/projects.md) | your agent as a project, and the `famulus` CLI |
+| [CLI](docs/cli.md) | status, config, runs, questions, skills, tokens and logs from the terminal |
 | [Client API](docs/api.md) | the HTTP API of the app and the CLI: tokens, runs, questions, live events |
 | [Writing a module](docs/modules.md) | the module contract, config schema and actions, hooks, runs |
 | [Configuration](docs/configuration.md) | the config sections and the environment variables |

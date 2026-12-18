@@ -13,8 +13,8 @@ RUN npm run build && npm prune --omit=dev
 FROM node:22-trixie
 
 # The libraries the document tools use (tools/*.js), pinned: bump them on purpose. rg/fd from the distro, so the
-# harness never downloads them.
-RUN apt-get update && apt-get install -y --no-install-recommends tini ripgrep fd-find \
+# harness never downloads them. nano and vi for famulus config edit.
+RUN apt-get update && apt-get install -y --no-install-recommends tini ripgrep fd-find nano vim-tiny \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/* \
     && npm install -g --no-audit --no-fund \
@@ -55,6 +55,7 @@ ENV HOME=/home/app \
     HOSTEXEC_MODE=disabled \
     NPM_CONFIG_UPDATE_NOTIFIER=false \
     TERM=xterm-256color \
+    EDITOR=nano \
     NODE_PATH=/usr/local/lib/node_modules
 
 EXPOSE 3000

@@ -13,7 +13,8 @@ device's name and its last use. To get one:
   password is still the default one (`admin`), no token is given out: set it first with `famulus owner password`
   (in the container: `podman exec -it <name> famulus owner password`). Ten wrong passwords in 15 minutes from one
   address are refused for a while.
-- on the agent's machine, the CLI creates one directly in the data directory (`famulus token create`, #22).
+- on the agent's machine, `famulus token create <device>` creates one directly in the database; the CLI makes its
+  own there too ([The CLI](cli.md)).
 
 `GET /api/v1/tokens` lists them; `DELETE /api/v1/tokens/<id>` revokes one, and its requests are refused from then on.
 

@@ -20,4 +20,6 @@ skills/              skills for the agent; with the modules' skills, copied into
 Containerfile        FROM the core image, adds the project in /app/project
 ```
 
+The commands for a running agent (status, config, runs, questions) are in [The CLI](cli.md).
+
 How to build and run a project is in [Install](install.md); how to write the modules in [Writing a module](modules.md).
