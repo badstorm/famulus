@@ -356,6 +356,7 @@ test('memory: a new session in a conversation starts from its summary and earlie
     await runs.wait(await runs.request({ workspace: ws, conversation: conv, prompt: 'Quote 40 pallets', origin: 'mail', title: 'Email from Rossi: pallets', files: 'emails/1' }));
     await runs.wait(await runs.request({ workspace: ws, conversation: conv, prompt: 'And 10 more?', origin: 'mail', title: 'Email from Rossi: more', files: 'emails/2' }));
 
+    await sleep(20); // the summary is written after the result is delivered
     assert.equal(prompts[0], 'Quote 40 pallets', 'nothing before the first run');
     assert.match(prompts[1], /^## This conversation so far\n\nSummary 1: Rossi orders pallets\./);
     assert.match(prompts[1], /Email from Rossi: pallets · files: emails\/1\n  your answer: Answered: Quote 40 pallets/);
@@ -414,6 +415,35 @@ test('search_history finds earlier work by words, in the run\'s workspace unless
     const all = service(db, script, { searchAllWorkspaces: true });
     await all.runs.wait(await all.runs.request({ workspace: 'rossi', prompt: 'search pallets', origin: 'chat' }));
     assert.match(found, /bianchi 1/);
+  } finally {
+    db.teardown();
+  }
+});
+
+test('the result is delivered before the conversation summary, and the next run of the conversation waits for it', async () => {
+  const db = await openDb();
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const prompts: string[] = [];
+  const { runs } = service(db, async (text) => { prompts.push(text); return 'ok'; }, {}, {
+    complete: async () => { await gate; return 'The summary.'; },
+  });
+  const delivered: number[] = [];
+  runs.onFinished('mail', (run: any) => { delivered.push(run.id); });
+  try {
+    const ws = await runs.workspaces.get('w');
+    const conv = await runs.conversations.get(ws, 'thread');
+    const first = await runs.request({ workspace: ws, conversation: conv, prompt: 'one', origin: 'mail' });
+    await runs.wait(first);
+    await sleep(20);
+    assert.deepEqual(delivered, [first], 'delivered while the summary is still being written');
+    const second = await runs.request({ workspace: ws, conversation: conv, prompt: 'two', origin: 'mail' });
+    await sleep(30);
+    assert.equal(prompts.length, 1, 'the next run waits for the summary');
+    release();
+    await runs.wait(second);
+    assert.match(prompts[1], /The summary\./);
+    await sleep(30); // the second run's own summary and delivery, before the database closes
   } finally {
     db.teardown();
   }
