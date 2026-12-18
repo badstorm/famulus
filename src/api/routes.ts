@@ -17,12 +17,14 @@ import { loadSkillsFromDir, userSkillsDir } from '../utils/skills';
 import { logger } from '../utils/logger';
 import { DeviceTokens, type DeviceToken } from './tokens';
 import { RunBusyError, type RunService } from '../runs/service';
+import type { NotificationService } from '../notifications/service';
 import { FINISHED_STATUSES, type RunSummary } from '../runs/types';
 
 export interface ApiOptions {
   /** The agent in this process: its runs, modules, config, harness and event bus. */
   agent: {
     runs: RunService | null;
+    notifications?: NotificationService | null;
     modules: Map<string, any>;
     config: any;
     events: import('events').EventEmitter;
@@ -40,7 +42,7 @@ const UPLOAD_BODY_LIMIT = Math.ceil(MAX_UPLOAD_BYTES * 1.4) + 1024 * 1024;
 // The recent files come from this many latest runs.
 const RECENT_FILES_RUNS = 100;
 
-export const API_EVENTS = ['run.queued', 'run.started', 'run.text', 'run.tool', 'run.request', 'run.finished', 'request.answered'];
+export const API_EVENTS = ['run.queued', 'run.started', 'run.text', 'run.tool', 'run.request', 'run.finished', 'request.answered', 'notification'];
 
 const VERSION: string = (() => {
   try {
@@ -98,6 +100,11 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
   const runs = () => {
     if (!agent.runs) throw new HttpError(503, 'the agent has no database: runs are not available');
     return agent.runs;
+  };
+  const notifications = () => {
+    const service = agent.notifications;
+    if (!service) throw new HttpError(503, 'the agent has no database: notifications are not available');
+    return service;
   };
   const db = () => {
     const database = agent.modules.get('database');
@@ -376,6 +383,30 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
     if (!(await r.owner.get(id))) throw notFound('request');
     if (!(await r.owner.answer(id, body.answers ?? null))) throw new HttpError(409, `request ${id} is no longer open`);
     return { answered: id };
+  });
+
+  // --- notifications ---
+
+  app.get('/notifications', async (request) => {
+    const q: any = request.query || {};
+    const limit = Math.min(Math.max(1, q.limit ? intParam(q.limit, 'limit') : 50), 200);
+    const before = q.before ? intParam(q.before, 'before') : undefined;
+    const runId = q.run_id ? intParam(q.run_id, 'run_id') : undefined;
+    const service = notifications();
+    const [list, unread] = await Promise.all([service.list({ limit, before, runId }), service.unread()]);
+    return { notifications: list, unread };
+  });
+
+  app.post('/notifications/read-all', async () => {
+    const read = await notifications().readAll();
+    return { read };
+  });
+
+  app.post('/notifications/:id/read', async (request) => {
+    const id = intParam((request.params as any).id, 'id');
+    const notification = await notifications().read(id);
+    if (!notification) throw notFound('notification');
+    return { notification };
   });
 
   // --- live events ---

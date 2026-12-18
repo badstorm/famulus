@@ -80,6 +80,8 @@ export interface ModuleContext {
   conversations: RunService['conversations'] | null;
   /** The agent's questions: `owner.answer(requestId, answers)`, `owner.open()`. */
   owner: RunService['owner'] | null;
+  /** A short update for the owner, saved and sent to the app and any channel that forwards notifications. */
+  notify(text: string, options?: { runId?: number }): Promise<void>;
 }
 
 // Optional members, declared here so a module may implement them as a property or an accessor.

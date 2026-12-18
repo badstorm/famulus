@@ -8,6 +8,7 @@ import { AgentHarness } from '../types/harness';
 import { logger } from '../utils/logger';
 import { CONSULT } from '../consult/consult';
 import { RunService } from '../runs/service';
+import { NotificationService } from '../notifications/service';
 import { parseRunsConfig } from '../runs/types';
 import { completeLocal, noReasoningFields } from '../runs/memory';
 
@@ -22,10 +23,13 @@ export class FamulusAgent {
   private _databaseReady: Promise<void> | null = null;
   /** Workspaces, conversations, runs and owner requests; null without the database module. */
   runs: RunService | null = null;
+  /** Updates for the owner from modules and the agent; null without the database module. */
+  notifications: NotificationService | null = null;
 
   constructor(config: Config) {
     this.config = config;
     this.discoverModules();
+    this.notifications = this.createNotificationService();
     this.runs = this.createRunService(config);
     this.ai = this.createAiClient(config);
     CONSULT.configure(config.ai.cloud, {
@@ -63,7 +67,7 @@ export class FamulusAgent {
       // Setups run concurrently, but each waits for the setup of the modules it depends on.
       const deps = (module.dependsOn || []).map((dep) => setups.get(dep)).filter(Boolean) as Promise<void>[];
       const setupPromise = Promise.all(deps)
-        .then(() => module.setup(this.config, this.moduleContext))
+        .then(() => module.setup(this.config, this.moduleContextFor(module.name)))
         .catch((exc) => {
           this.modules.delete(module.name);
           logger.warning(`Module disabled: [${module.name}] setup failed: ${exc}`);
@@ -78,14 +82,14 @@ export class FamulusAgent {
     }
   }
 
-  /** What modules receive in setup(). */
-  get moduleContext(): ModuleContext {
+  /** What one module receives in setup() and in the pipelines: notify() records the module as the source. */
+  private moduleContextFor(name: string): ModuleContext {
     const modules = this.modules;
     return {
       config: this.config,
       modules: this.modules,
       events: this.events,
-      runPipeline: (name, ctx) => this.runPipeline(name, ctx),
+      runPipeline: (pipeline, ctx) => this.runPipeline(pipeline, ctx),
       agent: this,
       get db() {
         return (modules.get('database') as any)?.db ?? null;
@@ -94,7 +98,24 @@ export class FamulusAgent {
       workspaces: this.runs?.workspaces ?? null,
       conversations: this.runs?.conversations ?? null,
       owner: this.runs?.owner ?? null,
+      notify: async (text, options) => {
+        if (!this.notifications) {
+          logger.warning(`notifications: no database, ${name} could not send: ${text}`);
+          return;
+        }
+        await this.notifications.send({ text, source: name, ...(options?.runId != null ? { runId: options.runId } : {}) });
+      },
     };
+  }
+
+  private createNotificationService(): NotificationService | null {
+    const database: any = this.modules.get('database');
+    if (!database || !this._databaseReady) return null;
+    return new NotificationService({
+      db: () => database.db || null,
+      dbReady: () => this._databaseReady!,
+      events: this.events,
+    });
   }
 
   private createRunService(config: Config): RunService | null {
@@ -107,6 +128,7 @@ export class FamulusAgent {
       harness: () => (this.ai as HarnessAiClient).loaded(),
       events: this.events,
       config: parseRunsConfig(config.extra?.runs, config.extra?.workspaces_dir),
+      notify: (input) => this.notifications!.send({ ...input, source: 'agent' }),
       systemPrompt: () => this.buildSystemPrompt(),
       complete: config.ai.openaiBaseUrl && config.ai.openaiModelId
         ? (system, text) => completeLocal(config.ai, system, text, 2000, 300_000, noReasoningFields(config.ai))
@@ -127,7 +149,7 @@ export class FamulusAgent {
     for (const { module, fn } of handlers) {
       if (ctx.handled || ctx.deferred) break;
       try {
-        await fn.call(module, ctx, this.moduleContext);
+        await fn.call(module, ctx, this.moduleContextFor(module.name));
       } catch (exc: any) {
         logger.error(`${name}: module ${module.name} failed: ${exc?.message || exc}`);
         error = exc;

@@ -170,6 +170,16 @@ components:
         createdAt: { type: string, format: date-time }
         lastUsedAt: { type: [string, 'null'], format: date-time }
         revokedAt: { type: [string, 'null'], format: date-time }
+    Notification:
+      type: object
+      description: An update for the owner, from a module or the agent's notify_owner tool
+      properties:
+        id: { type: integer }
+        createdAt: { type: string, format: date-time }
+        text: { type: string }
+        source: { type: string, description: "A module's name, or agent" }
+        runId: { type: [integer, 'null'], description: 'The run it comes from, when there is one' }
+        readAt: { type: [string, 'null'], format: date-time }
 paths:
   /auth/token:
     post:
@@ -384,14 +394,43 @@ paths:
         '200': { description: Answered }
         '404': { description: Not found }
         '409': { description: No longer open }
+  /notifications:
+    get:
+      summary: Updates for the owner, newest first, with how many are unread
+      parameters:
+        - { name: before, in: query, schema: { type: integer }, description: 'Only notifications with a smaller id: the next page' }
+        - { name: limit, in: query, schema: { type: integer, maximum: 200, default: 50 } }
+        - { name: run_id, in: query, schema: { type: integer }, description: 'Only the notifications of one run' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  notifications: { type: array, items: { $ref: '#/components/schemas/Notification' } }
+                  unread: { type: integer, description: 'How many notifications have not been read' }
+  /notifications/read-all:
+    post:
+      summary: Marks every notification read
+      responses:
+        '200': { description: 'OK: { read }' }
+  /notifications/{id}/read:
+    post:
+      summary: Marks one notification read
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: 'OK: { notification }' }
+        '404': { description: Not found }
   /events:
     get:
       summary: Live events, as server-sent events
       description: |
         `text/event-stream`: `run.queued`, `run.started`, `run.finished` ({ run }), `run.text` ({ runId, delta }),
         `run.tool` ({ runId, phase, name }), `run.request` ({ request }), `request.answered` ({ requestId, runId,
-        status, answers }). A comment every 25 seconds keeps the connection open. A browser's EventSource, which
-        cannot set headers, passes the token as `?access_token=`.
+        status, answers }), `notification` ({ notification }). A comment every 25 seconds keeps the connection open.
+        A browser's EventSource, which cannot set headers, passes the token as `?access_token=`.
       parameters:
         - { name: access_token, in: query, schema: { type: string } }
       responses:
