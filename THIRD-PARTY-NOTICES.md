@@ -9,7 +9,6 @@ own license; their license texts ship inside the image with the packages (`/usr/
 | Component | License | Copyright / source | Role |
 |---|---|---|---|
 | pi (`@earendil-works/pi-coding-agent`, `pi-ai`, `pi-telemetry`) | MIT | the pi authors — github.com/earendil-works/pi | the agent |
-| PI Web (`@jmfederico/pi-web`) | MIT | © 2026 Federico Jaramillo Martinez — github.com/jmfederico/pi-web | agent workspace and sessions |
 | Node.js 22, Debian trixie base | MIT and Debian package licenses | the Node.js and Debian projects | runtime |
 | better-sqlite3, SQLite | MIT; SQLite: public domain | Joshua Wise — github.com/WiseLibs/better-sqlite3; the SQLite developers | the agent's database |
 | tini, ripgrep, fd | MIT; MIT/Unlicense; MIT/Apache-2.0 | Debian packages | init, search tools for pi |

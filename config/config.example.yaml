@@ -6,7 +6,7 @@ ai:
   # malleus (default: https://github.com/duckpage/malleus) or openai: any OpenAI-compatible
   # server (llama.cpp, vLLM, Ollama...). With Malleus the Web UI shows the model's status.
   engine: "malleus"
-  # On save from the Web UI (/config, AI tab) the Pi model catalog (models.json) is updated.
+  # The harness registers this model at start (no model catalog file); restart after a change.
   openai_base_url: "http://malleus:8090/v1"
   openai_provider_id: "malleus"   # no "/"
   openai_model_id: ""             # as listed by the server's /v1/models
@@ -57,22 +57,12 @@ webui:
   enabled: true
   port: 3000
   host: "0.0.0.0"
-  monitoraggio_url: "/piweb/"   # home page: PI Web, proxied on the same origin
 
-# PI Web, started in the same container: projects and agent sessions.
-piweb:
-  enabled: true
-  url: "http://localhost:8504"
-  port: 8504
-  data_dir: "/data"
-  projects_root: "/projects"
-  api_timeout_ms: 20000
-  session_poll_ms: 5000
-  session_max_wait_ms: 5400000   # stop a session after 90 min without progress (0 = never)
-  bash_timeout_s: 900            # default timeout of the agent's shell commands
-  http_idle_timeout_ms: 1800000  # max wait without bytes from the model (0 = never)
-  provider_timeout_ms: 3600000   # per-request timeout towards the model
-  ask_timeout_ms: 3600000        # how long a session's question waits for the owner (0 = no limit)
+# The pi harness (@duckpage/famulus-pi): timeouts for slow local models.
+# pi:
+#   bash_timeout_s: 900            # default timeout of the agent's shell commands
+#   http_idle_timeout_ms: 1800000  # max wait without bytes from the model (0 = never)
+#   provider_timeout_ms: 3600000   # per-request timeout towards the model
 
 # Modules: the project's package.json (famulus.modules) lists what the image contains;
 # more can be listed here (package names or paths). Each module reads its own section

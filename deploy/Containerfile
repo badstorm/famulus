@@ -1,4 +1,4 @@
-# Famulus image: agent + Web UI + PI Web in one container.
+# Famulus image: the agent and its Web UI in one container. The agent harness comes with the project's modules.
 # Build from the repo root: podman build --format docker -f deploy/Containerfile -t famulus .
 
 FROM node:22-trixie AS builder
@@ -12,22 +12,15 @@ RUN npm run build && npm prune --omit=dev
 
 FROM node:22-trixie
 
-# Pinned so a build is reproducible: bump them on purpose.
-ARG PIWEB_VERSION=1.202611.5
-ARG PI_VERSION=1.6.1
-
-# Pi, PI Web, the libraries the document tools use (tools/*.js); rg/fd from the distro so Pi never downloads them.
+# The libraries the document tools use (tools/*.js), pinned: bump them on purpose. rg/fd from the distro, so the
+# harness never downloads them.
 RUN apt-get update && apt-get install -y --no-install-recommends tini ripgrep fd-find \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd \
     && rm -rf /var/lib/apt/lists/* \
-    && npm install -g --no-audit --no-fund --allow-scripts=node-pty \
-       "@earendil-works/pi-coding-agent@${PI_VERSION}" "@jmfederico/pi-web@${PIWEB_VERSION}" \
+    && npm install -g --no-audit --no-fund \
        xlsx@0.18.5 exceljs@4.4.0 pdfkit@0.21.0 docx@9.16.1 mammoth@1.13.0 \
        tesseract.js@7.0.0 pdfjs-dist@6.3.289 @napi-rs/canvas@1.0.9 \
        @tesseract.js-data/ita@1.0.0 @tesseract.js-data/eng@1.0.0 \
-    && if [ ! -x "$(npm prefix -g)/bin/pi" ]; then \
-         ln -sf "$(npm root -g)/@jmfederico/pi-web/node_modules/.bin/pi" "$(npm prefix -g)/bin/pi"; \
-       fi \
     && mkdir -p /app/tessdata \
     && cp "$(npm root -g)"/@tesseract.js-data/*/4.0.0_best_int/*.traineddata.gz /app/tessdata/ \
     && npm cache clean --force
@@ -41,7 +34,6 @@ COPY --chown=app:app --from=builder /build/node_modules ./node_modules
 COPY --chown=app:app drizzle ./drizzle
 COPY --chown=app:app tools ./tools
 COPY --chown=app:app skills ./skills-default
-COPY --chown=app:app piweb-plugins ./piweb-plugins
 COPY --chown=app:app config/config.example.yaml ./config/config.example.yaml
 COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x tools/*.js /usr/local/bin/entrypoint.sh \
@@ -58,14 +50,6 @@ ENV HOME=/home/app \
     BRANDING_PATH=/data/config/branding.yaml \
     XDG_CONFIG_HOME=/data/config \
     TESSDATA_DIR=/app/tessdata \
-    PI_CODING_AGENT_DIR=/data/pi/agent \
-    PI_WEB_HOST=0.0.0.0 \
-    PI_WEB_PORT=8504 \
-    PI_WEB_DATA_DIR=/data/pi/web \
-    PI_WEB_SESSIOND_SOCKET=/data/pi/web/sessiond.sock \
-    PI_WEB_PROXY_TARGET=http://127.0.0.1:8504 \
-    PI_WEB_PROXY_PREFIX=/piweb \
-    PI_WEB_SKIP_VERSION_CHECK=1 \
     PI_OFFLINE=1 \
     PI_TELEMETRY=0 \
     HOSTEXEC_MODE=disabled \

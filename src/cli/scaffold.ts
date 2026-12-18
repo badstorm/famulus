@@ -341,7 +341,7 @@ Modules: ${modules.length ? modules.map((m) => `\`${m}\``).join(', ') : 'none ye
 \`\`\`sh
 npm install
 npm run build          # compiles modules/*
-npm start              # famulus run -c config/config.yaml (needs PI Web for agent sessions)
+npm start              # famulus run -c config/config.yaml
 \`\`\`
 
 ## Image

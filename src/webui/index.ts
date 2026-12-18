@@ -8,14 +8,11 @@ import { installLogTransport } from './streaming';
 import { ConfigLoader } from '../config';
 import { logger } from '../utils/logger';
 import { logsRoutes } from './logs/logs.routes';
-import { chatRoutes } from './chat/chat.routes';
 import { statusRoutes } from './status/status.routes';
-import { monitoringRoutes } from './monitoring/monitoring.routes';
 import { kbRoutes } from './kb/kb.routes';
 import { skillsRoutes } from './skills/skills.routes';
 import { configRoutes } from './config/config.routes';
 import { consultRoutes } from './consult/consult.routes';
-import httpProxy from '@fastify/http-proxy';
 import { requireAuth } from './auth/auth.middleware';
 import { loadModuleSources, moduleInstances } from '../core/module-loader';
 import type { BaseModule, NavItem, WebUiContext } from '../types/module';
@@ -181,62 +178,20 @@ export async function createWebUiServer(options: WebUiOptions = {}): Promise<Web
 
   // --- Route legacy portate ---
   await app.register(logsRoutes);
-  // Pagina Monitoraggio: URL della UI PI Web da incastonare in iframe (sezione "webui" della config, parseConfig la mette in extra).
-  const webuiExtra: any = (webUiConfig && (webUiConfig as any).extra &&
-    (webUiConfig as any).extra.webui) || {};
-  const monitoraggioUrl: string = webuiExtra.monitoraggio_url || '/piweb/';
-  await app.register(chatRoutes);
   await app.register(statusRoutes, {
     aiCheck,
     agent,
     engine: { kind: engineKind, baseUrl: rawAi.openai_base_url || '', modelId: rawAi.openai_model_id || '', apiKey: rawAi.api_key || '' },
   });
-  await app.register(monitoringRoutes, { monitoraggioUrl });
+  // Home: the logs, until the Web UI leaves the core (#21).
+  app.get('/', { preHandler: [requireAuth] }, async (_request, reply) => reply.redirect('/logs'));
   await app.register(kbRoutes, {
     kb: () => agent?.modules?.get('kb') || null,
   });
   await app.register(skillsRoutes);
   await app.register(configRoutes, { configPath: options.configPath });
   // Only with the agent in this process: the consult service lives there.
-  if (agent) await app.register(consultRoutes, { agentDir: agent.config?.ai?.agentDir, port: options.port || 3000 });
-
-  // PI Web can run in the same container without publishing its port; the Web UI exposes it under the configured prefix, including WebSocket, for a same-origin iframe.
-  const piWebProxyTarget = process.env.PI_WEB_PROXY_TARGET?.trim();
-  if (piWebProxyTarget) {
-    // @fastify/http-proxy usa il formato callback del preHandler mentre la Web UI espone middleware async: adattiamo i due contratti.
-    const proxyAuth = (request: any, reply: any, done: (error?: Error) => void) => {
-      requireAuth(request, reply).then(() => done()).catch(done);
-    };
-    await app.register(httpProxy, {
-      upstream: piWebProxyTarget,
-      prefix: process.env.PI_WEB_PROXY_PREFIX || '/piweb',
-      websocket: true,
-      preHandler: proxyAuth,
-      // PI Web (>= 1.202611) ha un browserRequestGuard che confronta l'header
-      // Origin con l'header Host, e confronta il SOLO Host pubblico (ignora
-      // x-forwarded-host di proposito). @fastify/reply-from, usato da
-      // @fastify/http-proxy, fa `headers.host = url.host` e quindi l'Host
-      // arrivava a PI Web gia' riscritto nell'upstream (127.0.0.1:8504) mentre
-      // l'Origin restava quello pubblico: ogni richiesta non-GET (POST/PUT, cioe'
-      // salvataggi, create sessione, prompt) rispondeva
-      // 403 {"error":"Origin not allowed"}. L'Host va preservato, e la correzione
-      // DEVE stare dentro replyOptions: @fastify/http-proxy inoltra a
-      // reply.from() solo le opzioni annidate li' (verificato: un
-      // rewriteRequestHeaders messo al livello superiore non viene mai invocato).
-      replyOptions: {
-        rewriteRequestHeaders(request, headers) {
-          const host = request.headers.host;
-          if (host) headers.host = host;
-          return headers;
-        },
-      },
-      // Gli upgrade WebSocket non richiedono la correzione: http-proxy apre la
-      // connessione ws con le sole intestazioni di `wsClientOptions.headers` + il
-      // cookie della richiesta, quindi a PI Web non arriva Origin e il suo
-      // controllo (riservato a upgrade e richieste non-GET) viene saltato.
-    });
-    logger.info(`PI Web proxy enabled: ${process.env.PI_WEB_PROXY_PREFIX || '/piweb'} -> ${piWebProxyTarget}`);
-  }
+  if (agent) await app.register(consultRoutes);
 
   // --- Module routes: webui() behind login, publicRoutes() without ---
   const webuiCtx: WebUiContext = { config: webUiConfig, agent, modules, requireAuth };
@@ -288,6 +243,5 @@ export type { ServerOptions } from './server';
 export type { CoreRoutesOptions } from './core';
 export { loadBranding, brandingStyle } from './branding';
 export { logBroadcaster } from './streaming';
-export { writePiModelsJson } from './config/config.routes';
 export { registerStatusProvider, unregisterStatusProvider } from './status/status.routes';
 export type { ServiceStatus } from './status/status.routes';

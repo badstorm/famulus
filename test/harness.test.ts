@@ -26,6 +26,7 @@ function fakeHarness(id = 'fake', answer = 'Done. ```json\n{"ok": true}\n```') {
       assert.match(ctx.systemPrompt, /You help\./);
       assert.ok(ctx.dataDir.startsWith(tmpData));
       assert.deepEqual(ctx.settings, id === 'fake' ? { bash_timeout_s: 5 } : {});
+      assert.ok(Array.isArray(ctx.skillsDirs));
     },
     async openSession(opts: any) {
       return {

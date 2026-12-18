@@ -6,7 +6,6 @@ config/config.yaml
 data/
 projects/
 # generated at startup from branding.yaml
-piweb-plugins/branding/branding.js
 .vscode/
 .idea/
 .DS_Store

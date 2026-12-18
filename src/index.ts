@@ -4,7 +4,7 @@ import { Command } from 'commander';
 import { ConfigLoader } from './config';
 import { FamulusAgent } from './core/agent';
 import { logger } from './utils/logger';
-import { createWebUiServer, writePiModelsJson } from './webui';
+import { createWebUiServer } from './webui';
 import { applySessionEnv, collectSessionEnv, linkModuleTools, loadModuleSources, projectDir } from './core/module-loader';
 import { initProject, newModule, newSkill, addModule, buildProject } from './cli/scaffold';
 import type { WebUiServer } from './webui';
@@ -143,8 +143,6 @@ program
       }
       const config = ConfigLoader.loadWithEnv(configPath);
       applySessionEnv(config);
-      const raw: any = require('js-yaml').load(fs.readFileSync(configPath, 'utf8'));
-      if (raw?.ai) writePiModelsJson(raw.ai);
 
       const agent = new FamulusAgent(config);
       webUiServer = await createWebUiServer({
@@ -168,7 +166,7 @@ program
     }
   });
 
-// Container start, before PI Web: the modules' session variables in a shell file, their tools linked into TOOLS_DIR.
+// Container start: the modules' tools linked into TOOLS_DIR (and their session variables in a shell file, if asked).
 program
   .command('prepare')
   .description('Write the session environment of the modules and link their tools')
@@ -277,8 +275,6 @@ export type { Config, AiConfig, ProcessingConfig } from './config';
 export { logger } from './utils/logger';
 export { dataDir, agentDataDir } from './utils/data-path';
 export { RetryableTaskError } from './utils/retryable-error';
-export { PiWebProjectClient, PiWebSessionTimeoutError, loadPiWebProjectConfig } from './modules/piweb-project-client';
-export type { PiWebProjectClientConfig, PiWebImageAttachment, ConverseOptions } from './modules/piweb-project-client';
 export { RunService, Slots, normalizeQuestions } from './runs/service';
 export type { RunServiceOptions } from './runs/service';
 export { Workspaces, Conversations, slugify } from './runs/workspaces';
@@ -288,10 +284,7 @@ export type {
   Run, RunStatus, RunRequest, RunFinishedHandler, RunsConfig, Workspace, Conversation, OwnerRequest, OwnerRequestStatus,
   OwnerQuestion, OwnerQuestionOption, OwnerAnswer,
 } from './runs/types';
-export { OWNER_QUESTIONS } from './questions';
 export { ACTIVITY_REGISTRY, KIND_LLM, STATUS_DONE, STATUS_ERROR } from './activity';
-export type { SessionAsk, SessionAnswer, SessionQuestion, SessionQuestionOption, SessionAskHandler } from './questions';
-export { piWebSessionLock } from './modules/piweb-session-lock';
 export { DatabaseModule } from './modules/database';
 export type { EnqueueOptions } from './modules/database';
 export { agentTasks, consultations } from './db/schema';
@@ -304,10 +297,9 @@ export {
   projectDir, moduleSpecs, loadModuleSources, moduleInstances, collectSessionEnv,
 } from './core/module-loader';
 export type { FamulusManifest, ModuleSource } from './core/module-loader';
-export { registerSkillsDir, registeredSkillsDirs, loadAllSkills } from './utils/skills';
+export { registerSkillsDir, registeredSkillsDirs, loadAllSkills, userSkillsDir, allSkillsDirs } from './utils/skills';
 /** @deprecated Old name, kept for packs written against Duck Agent. */
 export { FamulusAgent as DuckAgent };
-export { resolvePiAgentDir } from './ai/agent-dir';
 export { createWebUiServer } from './webui';
 export { registerExtension, unregisterExtension, getExtensions, clearExtensions } from './webui';
 export type { WebUiOptions, WebUiServer } from './webui';

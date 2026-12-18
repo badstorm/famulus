@@ -17,7 +17,7 @@ peer dependency that always resolves to the running core.
 | `setup(config, ctx)`, `poll()`, `teardown()` | life cycle; `ctx` has the modules, the task registry, the event bus (`task.finished`) and `runPipeline` |
 | `tasks` | queued work, by `kind` (`ctx.modules.get('database').enqueueTask(...)`) |
 | `hooks` | handlers of named pipelines, e.g. `email.received`, with an optional priority |
-| `sessionEnv(config)` | variables for the agent's sessions and tools (written by `famulus prepare` before PI Web starts) |
+| `sessionEnv(config)` | variables for the agent's sessions and tools, set in the agent's environment at start |
 | `configTabs` | a tab in `/config`: declared fields, or the module's own template with `save()` |
 | `webui(app, ctx)`, `publicRoutes(app, ctx)`, `navItems` | Web UI pages behind login, webhooks, menu entries |
 | `statusLabel`, `getHealthStatus()` | an item in the status bar |
@@ -123,7 +123,7 @@ member, an object implementing `AgentHarness` from `@duckpage/famulus`.
 | method | what it does |
 |---|---|
 | `id` | the harness's name; `ai.provider` picks it when several are loaded, otherwise the only one is used |
-| `initialize(ctx)` | once, before the first session: `ctx.ai` (model server, model, key and the model details `openai_*`), `ctx.settings` (the harness's own config section, named after its id, e.g. `pi:`), `ctx.systemPrompt`, `ctx.dataDir` for its own state |
+| `initialize(ctx)` | once, before the first session: `ctx.ai` (model server, model, key and the model details `openai_*`), `ctx.settings` (the harness's own config section, named after its id, e.g. `pi:`), `ctx.systemPrompt`, `ctx.dataDir` for its own state, `ctx.skillsDirs` (the modules' skills, then the owner's `SKILLS_DIR`) |
 | `openSession({ cwd, tools, resume })` | a session working in `cwd`, with the core's `tools` (name, description, JSON schema of the arguments, `execute(args, signal)` returning text) next to the harness's own; `resume` continues the session whose `resumeRef` it is, also after a restart. `prompt(text, attachments)` resolves with the final answer; `subscribe()` streams its events (`text` deltas, whole assistant `message`s, `tool_start`, `tool_end`, `end`, `error`); `abort()`, `dispose()` |
 | `testConnection()`, `listModels()` | for `famulus check` and the status |
 
@@ -146,29 +146,6 @@ CONSULT.paused = true;   // consultations are refused until set back to false
 ```
 
 `@duckpage/famulus-chat` uses it to copy consultations into the chat and to let the owner write `stop` and `start`.
-
-## Questions from a PI Web session
-
-Until PI Web leaves the core (#19), an agent session started with `PiWebProjectClient` can stop to ask: PI Web's `ask_user` tool (questions, with options or free text) or
-`request_human_intervention` (one free-text request). The core finds the question when the run ends, hands it to the
-handler a module registered, waits for the answers, sends them to the same session and waits for it to finish. Every
-session started with `PiWebProjectClient` gets this, whatever started it (an email, a chat message, a task).
-
-```ts
-import { OWNER_QUESTIONS } from '@duckpage/famulus';
-
-const remove = OWNER_QUESTIONS.setHandler(async (ask, signal) => {
-  // ask.kind: 'ask' | 'intervention'; ask.message: the agent's text before asking; ask.questions[]
-  // resolve with [{ id, values: [option values], otherText }], or null to skip
-});
-```
-
-While the session waits for the owner the model lock is released, so other sessions can run. A question unanswered
-after `piweb.ask_timeout_ms` (default one hour) is skipped and the agent goes on with its own judgement. Without a
-handler nothing changes: the session ends with its question. `ask_user` is off in the image unless a module turns it
-on with `PI_WEB_ASK_USER=true` from `sessionEnv()`; `@duckpage/famulus-chat` does, and answers in the chat.
-
-`converse({ cwd, text, sessionId })` continues an existing session instead of starting one, for conversations.
 
 ## A module of its own
 

@@ -12,7 +12,6 @@ export interface AiConfig {
   provider: string;
   apiKey: string;
   modelName: string;
-  agentDir?: string;
   thinkingLevel?: string;
   defaultSystemPrompt: string;
   language: string;
@@ -117,7 +116,6 @@ export class ConfigLoader {
         apiKey: ai.api_key || '',
         modelName: ai.model_name || '',
         thinkingLevel: ai.openai_thinking_level || 'medium',
-        agentDir: ai.agent_dir || '',
         defaultSystemPrompt: ai.default_system_prompt || '',
         language: ai.language || 'italiano',
         timeoutSeconds: ai.timeout_seconds || 1800,
