@@ -376,6 +376,9 @@ export function registerClientCommands(program: Command): void {
     .action(run(async (opts) => {
       const { modules } = await api.call('GET', '/modules');
       if (opts.json) return printJson(modules);
+      if (modules.some((m: any) => m.loaded === false)) {
+        process.stderr.write('(off: installed, its config section is missing; famulus config edit <section> turns it on)\n');
+      }
       print(table(modules.map((m: any) => ({
         name: m.name, health: m.health.state, section: m.configSection ?? '', actions: m.actions.map((a: any) => a.name).join(', '),
       })), [['name', 'module'], ['health', 'health'], ['section', 'config'], ['actions', 'actions']]));

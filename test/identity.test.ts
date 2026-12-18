@@ -25,7 +25,7 @@ const harness = {
       id: 's', resumeRef: path.join(opts.cwd, 's.jsonl'),
       async prompt(text: string) {
         const m = text.match(/write (\S+)/);
-        if (m) fs.writeFileSync(path.join(opts.cwd, m[1]), 'Dear Rossi, the order ships Monday.\n');
+        if (m) fs.writeFileSync(path.join(opts.cwd, m[1]), 'Dear Rossi,\n\nthe **order** ships Monday.\n');
         return 'Done.';
       },
       subscribe: () => () => {},
@@ -58,8 +58,9 @@ test('requester and principal are kept; the answer file becomes the answer and t
   });
   const run = await runs.wait(id);
   assert.deepEqual([run.requester, run.principal], ['email:rossi@example.com', 'owner']);
-  assert.equal(run.answer, 'Dear Rossi, the order ships Monday.');
+  assert.equal(run.answer, 'Dear Rossi,\n\nthe **order** ships Monday.');
   const history = fs.readFileSync(path.join(run.workspace.path, 'history.md'), 'utf8');
+  // The greeting alone would say nothing: the start of the reply, on one line.
   assert.match(history, /order 42 → Dear Rossi, the order ships Monday\./);
   assert.ok((await runs.events(id)).some((e: any) => e.type === 'message' || e.type === 'end'));
 });

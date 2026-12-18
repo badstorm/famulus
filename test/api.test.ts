@@ -12,6 +12,14 @@ import * as path from 'path';
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'famulus-api-'));
 process.env.DATA_DIR = root;
 process.env.SKILLS_DIR = path.join(root, 'skills');
+// An installed module that is off (its section missing): still configurable, its action still runs.
+process.env.AGENT_MODULES_DIR = path.join(root, 'modules');
+fs.mkdirSync(process.env.AGENT_MODULES_DIR);
+fs.writeFileSync(path.join(process.env.AGENT_MODULES_DIR, 'notes.js'), `module.exports.MODULE = {
+  name: 'notes', description: 'Notes', requiredConfig: ['notes'], setup() {},
+  configSection: { section: 'notes', title: 'Notes', schema: { type: 'object', properties: { folder: { type: 'string' } } } },
+  actions: { hello: { title: 'Hello', run: () => 'hi' } },
+};`);
 
 const Fastify = require('fastify');
 const yaml = require('js-yaml');
@@ -184,7 +192,7 @@ test('config read with secrets masked, written by section against its schema, th
   assert.deepEqual(maskSecrets({ bot_token: '', nested: [{ secret: 'x' }] }), { bot_token: '', nested: [{ secret: '***' }] });
 
   const schema = (await call('GET', '/config/schema')).json().sections;
-  assert.deepEqual(schema.map((s: any) => s.section), ['ai', 'identity', 'log', 'processing', 'runs', 'modules', 'mail']);
+  assert.deepEqual(schema.map((s: any) => s.section), ['ai', 'identity', 'log', 'processing', 'runs', 'modules', 'mail', 'notes']);
   assert.equal(schema.find((s: any) => s.section === 'mail').module, 'mail');
 
   const bad = await call('PUT', '/config/mail', { value: { host: '', port: 'x', user: 'me' } });
@@ -221,6 +229,10 @@ test('a module action: listed, its input validated, its result or its error retu
   assert.deepEqual([failed.statusCode, failed.json().error], [422, 'no such folder']);
   assert.equal((await call('POST', '/modules/mail/actions/nope', {})).statusCode, 404);
   assert.equal((await call('POST', '/modules/nope/actions/check', {})).statusCode, 404);
+  const notes = (await call('GET', '/modules')).json().modules.find((m: any) => m.name === 'notes');
+  assert.deepEqual([notes.loaded, notes.health.state, mail.loaded], [false, 'off', true]);
+  assert.deepEqual((await call('POST', '/modules/notes/actions/hello', {})).json(), { result: 'hi' });
+  assert.equal((await call('PUT', '/config/notes', { value: { folder: 'n' } })).statusCode, 200);
 });
 
 test('skills written, read and removed', async () => {

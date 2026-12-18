@@ -22,6 +22,12 @@ const firstLine = (text: string | null | undefined, max: number) => {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
 
+// The start of a text on one line: a reply's greeting ("Ciao,") alone says nothing, so the lines run together.
+const opening = (text: string | null | undefined, max: number) => {
+  const flat = String(text || '').replace(/[*_#>`]+/g, '').replace(/\s+/g, ' ').trim();
+  return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
+};
+
 const stamp = (date: Date) => date.toISOString().slice(0, 16).replace('T', ' ');
 
 export interface HistoryEntry {
@@ -38,7 +44,7 @@ export interface HistoryEntry {
 /** One line of history.md: when, what arrived, what the agent did, where the files are. */
 export function historyLine(e: HistoryEntry): string {
   const what = e.title?.trim() || firstLine(e.prompt, 120);
-  const outcome = e.status === 'done' ? firstLine(e.answer, 200) : `${e.status}: ${firstLine(e.error, 160)}`;
+  const outcome = e.status === 'done' ? opening(e.answer, 200) : `${e.status}: ${firstLine(e.error, 160)}`;
   return `- ${stamp(e.at)} · run ${e.id} · ${what} → ${outcome}${e.files ? ` · files: ${e.files}` : ''}`;
 }
 

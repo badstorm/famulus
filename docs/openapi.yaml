@@ -107,7 +107,8 @@ components:
       properties:
         name: { type: string }
         description: { type: string }
-        health: { type: object, properties: { state: { type: string, enum: [ok, error, unknown] }, message: { type: string } } }
+        loaded: { type: boolean, description: 'false: installed but off (its config section is missing); its section and actions still work, to turn it on' }
+        health: { type: object, properties: { state: { type: string, enum: [ok, error, unknown, 'off'] }, message: { type: string } } }
         configSection: { type: [string, 'null'], description: 'The config section it reads' }
         actions:
           type: array
@@ -266,7 +267,7 @@ paths:
         '200': { description: The stream, content: { text/event-stream: {} } }
   /modules:
     get:
-      summary: The loaded modules, with their health, config section and actions
+      summary: The installed modules, loaded or off, with their health, config section and actions
       responses:
         '200': { description: OK, content: { application/json: { schema: { type: object, properties: { modules: { type: array, items: { $ref: '#/components/schemas/Module' } } } } } } }
   /modules/{name}/actions/{action}:
