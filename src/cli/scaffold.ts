@@ -8,6 +8,16 @@ const CORE_ROOT = path.resolve(__dirname, '..', '..');
 const CORE_PKG = JSON.parse(fs.readFileSync(path.join(CORE_ROOT, 'package.json'), 'utf8'));
 const NPM = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
+/**
+ * The range of the official modules in a new project: the core's minor version (core 0.4.3 -> ^0.4.0).
+ * A minor release comes out for the core and every official module together; patches come out per package.
+ * A pre-release keeps its own version (^0.4.0-rc.1).
+ */
+export function officialModuleRange(coreVersion: string): string {
+  const m = /^(\d+)\.(\d+)\.\d+$/.exec(coreVersion);
+  return m ? `^${m[1]}.${m[2]}.0` : `^${coreVersion}`;
+}
+
 /** Config sections of the official modules, added to a new project's config.yaml. */
 const OFFICIAL_SECTIONS: Record<string, string> = {
   pi: '', // the agent harness: no section of its own, it reads ai:
@@ -171,7 +181,7 @@ export function initProject(dir: string, opts: InitOptions): void {
     if (opts.modulesFrom && pkgName.startsWith(OFFICIAL_PREFIX)) {
       pkg.dependencies[pkgName] = packInto(projectDir, moduleCheckout(opts.modulesFrom, short));
     } else {
-      pkg.dependencies[pkgName] = pkg.dependencies[pkgName] || (pkgName.startsWith(OFFICIAL_PREFIX) ? `^${CORE_PKG.version}` : 'latest');
+      pkg.dependencies[pkgName] = pkg.dependencies[pkgName] || (pkgName.startsWith(OFFICIAL_PREFIX) ? officialModuleRange(CORE_PKG.version) : 'latest');
     }
     addToModuleList(pkg, pkgName);
     if (OFFICIAL_SECTIONS[short]) sections.push(OFFICIAL_SECTIONS[short]);
