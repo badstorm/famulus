@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { initProject } from '../dist/cli/scaffold';
+import { initProject, officialModuleRange } from '../dist/cli/scaffold';
 
 const core = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'famulus-init-'));
@@ -31,7 +31,13 @@ test('init lists the harness first, once, and adds no config section for it', ()
   initProject(dir, { modules: ['chat', 'pi'], install: false });
   const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
   assert.deepEqual(pkg.famulus.modules, ['@duckpage/famulus-pi', '@duckpage/famulus-chat']);
-  assert.equal(pkg.dependencies['@duckpage/famulus-pi'], `^${core.version}`);
+  assert.equal(pkg.dependencies['@duckpage/famulus-pi'], officialModuleRange(core.version));
+});
+
+test('the official modules follow the core minor version, not its patch', () => {
+  assert.equal(officialModuleRange('0.4.3'), '^0.4.0');
+  assert.equal(officialModuleRange('1.2.0'), '^1.2.0');
+  assert.equal(officialModuleRange('0.4.0-rc.1'), '^0.4.0-rc.1');
 });
 
 test('the project image starts from the published core image at the core version', () => {

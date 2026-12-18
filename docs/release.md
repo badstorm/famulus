@@ -18,6 +18,14 @@ release*. The version in `package.json` on `main` is not used by the release and
 The modules are released from their own repositories the same way. A module built against a new core waits until
 that core is served by npm: a few minutes after its release.
 
+## Versions
+
+- A **minor** release (`0.4.0`, `0.5.0`) brings real new features. The core and every official module are released
+  at it together, the core first. `famulus init` writes the official modules at the core's minor version (core
+  `0.4.3` → `^0.4.0`), so each of them must exist at that minor.
+- **Patches** (`0.4.x`) are released per package, when that package changes: a core patch does not need a release
+  of the modules, nor the other way round.
+
 ## One-time setup
 
 - **npm**: create the organization `duckpage` on npmjs.com, which owns the `@duckpage` scope (`@duckpage/famulus`
