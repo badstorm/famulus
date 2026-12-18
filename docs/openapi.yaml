@@ -75,6 +75,7 @@ components:
         workspace: { type: object, properties: { id: { type: integer }, key: { type: string }, name: { type: string } } }
         parentRunId: { type: [integer, 'null'] }
         openRequests: { type: integer, description: "The owner's requests of this run still open" }
+        written: { type: integer, description: 'How many files the run wrote (written in GET /runs/{id}); 0 until it starts' }
         decision:
           type: [object, 'null']
           description: "The run's latest decided approval"
@@ -273,10 +274,17 @@ paths:
       parameters: [{ $ref: '#/components/parameters/id' }]
       requestBody:
         required: true
-        content: { application/json: { schema: { type: object, required: [prompt], properties: { prompt: { type: string } } } } }
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [prompt]
+              properties:
+                prompt: { type: string }
+                attachments: { type: array, items: { $ref: '#/components/schemas/Upload' }, description: 'Saved in follow-up-<time>/attachments/ (20 MB at most), named in the prompt; images reach the agent as images' }
       responses:
         '201': { description: 'The child run, queued', content: { application/json: { schema: { type: object, properties: { id: { type: integer } } } } } }
-        '400': { description: Missing prompt }
+        '400': { description: 'Missing prompt, or attachments that are not valid or too heavy' }
         '404': { description: Not found }
         '409': { description: 'The run has not finished yet' }
   /runs/{id}/events:

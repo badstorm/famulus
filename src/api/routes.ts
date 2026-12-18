@@ -1,6 +1,5 @@
 // The client API (#20): /api/v1 for the app, the CLI and later device nodes. Every route needs a device token except
 // the one that gives tokens out. The routes are listed in docs/openapi.yaml (a test checks it).
-import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -13,13 +12,12 @@ import { engineOf, fetchModelInfo } from '../ai/malleus';
 import { instanceIdentity } from '../owner/identity';
 import { moduleInstances } from '../core/module-loader';
 import { HISTORY_FILE, NOTES_FILE } from '../runs/memory';
-import { listFolder, MAX_UPLOAD_BYTES, mimeOf, resolveInside, runWrittenFiles, saveUploads, UploadError, uploadsNote } from '../runs/files';
-import type { HarnessAttachment } from '../types/harness';
+import { listFolder, MAX_UPLOAD_BYTES, mimeOf, resolveInside, runWrittenFiles, saveUploads, uploadFolder, UploadError, uploadsNote } from '../runs/files';
 import { loadSkillsFromDir, userSkillsDir } from '../utils/skills';
 import { logger } from '../utils/logger';
 import { DeviceTokens, type DeviceToken } from './tokens';
 import { RunBusyError, type RunService } from '../runs/service';
-import type { RunSummary } from '../runs/types';
+import { FINISHED_STATUSES, type RunSummary } from '../runs/types';
 
 export interface ApiOptions {
   /** The agent in this process: its runs, modules, config, harness and event bus. */
@@ -226,13 +224,35 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
     return { ...run, children: await runs().children(id), written: runWrittenFiles(run.workspace.path, run) };
   });
 
-  // The owner writes about a finished run: a child run continues it, and its module delivers the new result.
-  app.post('/runs/:id/follow-up', async (request: FastifyRequest & { device?: DeviceToken }, reply) => {
-    const id = intParam((request.params as any).id, 'id');
-    const prompt = String((request.body as any)?.prompt || '').trim();
-    if (!prompt) throw bad('prompt is needed');
+  // The files sent with a request or a follow-up, saved in a new folder of the workspace: what the prompt says of
+  // them, and the images the harness also gets.
+  const uploads = (workspacePath: string, kind: string, attachments: unknown) => {
+    if (attachments == null || (Array.isArray(attachments) && !attachments.length)) return { folder: undefined, saved: [], images: [] };
+    const folder = uploadFolder(kind);
     try {
-      const child = await runs().followUp(id, { prompt, requester: `device:${request.device?.id ?? ''}` });
+      return { folder, ...saveUploads(workspacePath, path.join(folder, 'attachments'), attachments as any) };
+    } catch (exc) {
+      if (exc instanceof UploadError) throw bad(exc.message);
+      throw exc;
+    }
+  };
+
+  // The owner writes about a finished run: a child run continues it, and its module delivers the new result.
+  app.post('/runs/:id/follow-up', { bodyLimit: UPLOAD_BODY_LIMIT }, async (request: FastifyRequest & { device?: DeviceToken }, reply) => {
+    const id = intParam((request.params as any).id, 'id');
+    const body: any = request.body || {};
+    const prompt = String(body.prompt || '').trim();
+    if (!prompt) throw bad('prompt is needed');
+    const parent = await runs().get(id);
+    if (!parent) throw notFound('run');
+    // Checked before the files are saved; followUp checks again.
+    if (!FINISHED_STATUSES.includes(parent.status)) throw new HttpError(409, `run ${id} is ${parent.status}: a follow-up waits for it to finish`);
+    const sent = uploads(parent.workspace.path, 'follow-up', body.attachments);
+    try {
+      const child = await runs().followUp(id, {
+        prompt: prompt + uploadsNote(sent.saved), requester: `device:${request.device?.id ?? ''}`,
+        attachments: sent.images.length ? sent.images : undefined,
+      });
       if (child === null) throw notFound('run');
       return reply.code(201).send({ id: child });
     } catch (exc) {
@@ -257,17 +277,8 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
     const workspace = await r.workspaces.get(key, { name: body.workspaceName ? String(body.workspaceName) : undefined });
     const conversation = body.conversation ? await r.conversations.get(workspace, String(body.conversation)) : undefined;
     // Files sent with the request: saved in a folder of their own, which becomes the run's folder.
-    let files: string | undefined;
-    let uploaded: { saved: string[]; images: HarnessAttachment[] } = { saved: [], images: [] };
-    if (body.attachments != null && (!Array.isArray(body.attachments) || body.attachments.length)) {
-      files = `request-${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '')}-${crypto.randomBytes(2).toString('hex')}`;
-      try {
-        uploaded = saveUploads(workspace.path, path.join(files, 'attachments'), body.attachments);
-      } catch (exc) {
-        if (exc instanceof UploadError) throw bad(exc.message);
-        throw exc;
-      }
-    }
+    const uploaded = uploads(workspace.path, 'request', body.attachments);
+    const files = uploaded.folder;
     const id = await r.request({
       workspace, conversation, prompt: prompt + uploadsNote(uploaded.saved), origin: 'api', ref: `device:${request.device?.id ?? ''}`,
       requester: `device:${request.device?.id ?? ''}`, principal: 'owner', files,

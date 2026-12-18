@@ -230,6 +230,19 @@ test('files: sent with a request, written by a run, listed, recent, downloaded, 
   assert.equal((await call('GET', `/workspaces/${ws}/files?path=..`)).statusCode, 404);
   assert.equal((await call('POST', '/runs', { workspace: 'api:files', prompt: 'x', attachments: [{ name: 'a' }] })).statusCode, 400);
   assert.equal((await call('POST', '/runs', { workspace: 'api:files', prompt: 'x', attachments: 'nope' })).statusCode, 400);
+
+  // The summary counts what the run wrote.
+  const summary = (await call('GET', '/runs?view=summary')).json().runs.find((r: any) => r.id === id);
+  assert.equal(summary.written, 1);
+
+  // A follow-up takes files too: in a folder of their own, named in the prompt, images as images; the run's folder stays.
+  const fu = await call('POST', `/runs/${id}/follow-up`, { prompt: 'use this logo', attachments: [{ name: 'logo.png', mimeType: 'image/png', data: b64('logo') }] });
+  assert.equal(fu.statusCode, 201);
+  const child = await runs.wait(fu.json().id);
+  assert.match(child.prompt, /`follow-up-\d{8}T\d{6}-[0-9a-f]{4}\/attachments\/logo\.png`/);
+  assert.deepEqual(seenImages, ['photo.png', 'logo.png']);
+  assert.equal(child.files, run.files);
+  assert.equal((await call('POST', `/runs/${id}/follow-up`, { prompt: 'x', attachments: 'nope' })).statusCode, 400);
 });
 
 test('a question of the agent is listed, streamed live and answered over HTTP', async () => {

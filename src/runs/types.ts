@@ -96,6 +96,8 @@ export interface RunSummary {
   parentRunId: number | null;
   /** The owner's requests of this run still open. */
   openRequests: number;
+  /** How many files the run wrote (see `written` in GET /runs/:id); 0 until it starts. */
+  written: number;
   /** The run's latest approval that was decided. */
   decision: { action: string; approved: boolean; status: string; note: string | null; at: Date } | null;
   createdAt: Date;
