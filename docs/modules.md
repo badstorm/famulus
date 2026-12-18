@@ -51,8 +51,8 @@ member, an object implementing `AgentHarness` from `@duckpage/famulus`.
 | method | what it does |
 |---|---|
 | `id` | the harness's name; `ai.provider` picks it when several are loaded, otherwise the only one is used |
-| `initialize(ctx)` | once, before the first session: `ctx.ai` (model server, model, key), `ctx.systemPrompt`, `ctx.dataDir` for its own state |
-| `openSession({ cwd })` | a session working in `cwd`: `prompt(text, attachments)` resolves with the final answer, `subscribe()` streams its events (`text`, `tool_start`, `tool_end`, `end`, `error`), `abort()`, `dispose()` |
+| `initialize(ctx)` | once, before the first session: `ctx.ai` (model server, model, key and the model details `openai_*`), `ctx.settings` (the harness's own config section, named after its id, e.g. `pi:`), `ctx.systemPrompt`, `ctx.dataDir` for its own state |
+| `openSession({ cwd, tools, resume })` | a session working in `cwd`, with the core's `tools` (name, description, JSON schema of the arguments, `execute(args, signal)` returning text) next to the harness's own; `resume` continues the session whose `resumeRef` it is, also after a restart. `prompt(text, attachments)` resolves with the final answer; `subscribe()` streams its events (`text` deltas, whole assistant `message`s, `tool_start`, `tool_end`, `end`, `error`); `abort()`, `dispose()` |
 | `testConnection()`, `listModels()` | for `famulus check` and the status |
 
 Tasks keep calling `ctx.ai.analyze(prompt, { cwd })`: each call is one session of the harness. Without a harness the

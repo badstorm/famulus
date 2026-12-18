@@ -21,6 +21,7 @@ export class HarnessAiClient extends BaseAiClient {
     if (!harness) throw new Error(NO_HARNESS);
     this.ready = this.ready || harness.initialize({
       ai: this.config.ai,
+      settings: this.config.extra?.[harness.id] || {},
       systemPrompt: this.systemPrompt,
       dataDir: path.join(agentDataDir(), 'harness', harness.id),
     }).catch((exc) => {

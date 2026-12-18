@@ -269,6 +269,7 @@ export type { AiResponse, AiOptions } from './types/ai';
 export { HarnessAiClient, NO_HARNESS } from './ai/harness-client';
 export type {
   AgentHarness, HarnessContext, HarnessSession, HarnessSessionOptions, HarnessEvent, HarnessListener, HarnessAttachment, HarnessModel,
+  HarnessTool,
 } from './types/harness';
 export { resolveEsmEntry, getDynamicImport } from './utils/esm';
 export { ConfigLoader } from './config';
