@@ -36,7 +36,6 @@ One label for **where**, one (optional) for **how it ends**; never more than thr
 |---|---|
 | `agent` | the agent loop, the module contract and loader, tasks, queue and locks, the CLI |
 | `modules` | the catalog of official modules, and what a module needs from the core |
-| `piweb` | PI Web projects and sessions, the Pi profile, the branding plugin |
 | `skills` | bundled skills and the skill mechanism |
 | `webui` | the Web UI |
 | `local-ai` | the engine connection, Malleus integration, outbound connections |
@@ -65,10 +64,8 @@ GitHub's defaults (`bug`, `enhancement`, `question`, …) go **on top of** an ar
 ```
 test/            tests, run against the built dist/ (npm test)
 src/             TypeScript sources: agent core, module loader, CLI, Web UI
-src/setup/       scripts the container runs at start (Pi profile, branding)
 tools/           CLI tools the agent runs (PDF, OCR, Word, Excel); modules add theirs at start
 skills/          bundled skills (Agent Skills format)
-piweb-plugins/   PI Web plugins shipped in the image
 config/          config.example.yaml
 deploy/          Containerfile, entrypoint, quadlet, compose
 docs/            the documentation, one page per topic
@@ -116,7 +113,7 @@ about one, it belongs in a module or in a generic extension point.
 - The image opens **no outbound connection** that the user did not configure. A new dependency or
   feature that phones home (telemetry, update checks, downloads at runtime, CDN assets) is a bug:
   bundle it in the image or turn it off, and list what is left in [docs/network.md](docs/network.md).
-- Versions of Pi, PI Web and the tool libraries are **pinned** in `deploy/Containerfile`; bump them
+- Versions of the tool libraries are **pinned** in `deploy/Containerfile`; bump them
   in a dedicated pull request.
 - Third-party components redistributed in the image are listed in
   [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

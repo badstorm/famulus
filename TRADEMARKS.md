@@ -25,7 +25,7 @@ For anything in the second list, write to the project owner. Requests that keep 
 normally answered yes.
 
 *Other names:* Malleus is a DuckPage project with its own [policy](https://github.com/duckpage/malleus/blob/main/TRADEMARKS.md).
-pi and PI Web belong to their authors; Famulus is not affiliated with or endorsed by them. The names of the
+pi belongs to its authors; Famulus is not affiliated with or endorsed by them. The names of the
 services a module connects to belong to their owners, as each module's documentation says.
 
 *This page is a policy, not a license, and it does not modify the Apache License 2.0 in LICENSE.*

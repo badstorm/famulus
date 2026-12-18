@@ -4,7 +4,7 @@ import * as path from 'path';
 import { FastifyPluginAsync } from 'fastify';
 import { requireAuth } from '../auth/auth.middleware';
 import { logger } from '../../utils/logger';
-import { loadSkillsFromDir, parseSkillFrontmatter, stripSkillFrontmatter } from '../../utils/skills';
+import { loadSkillsFromDir, parseSkillFrontmatter, stripSkillFrontmatter, userSkillsDir } from '../../utils/skills';
 
 export interface SkillsRoutesOptions {
   /** Directory contenente <nome-skill>/SKILL.md (default: env SKILLS_DIR o /app/skills) */
@@ -14,7 +14,7 @@ export interface SkillsRoutesOptions {
 const NAME_RE = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 function resolveSkillsDir(opts: SkillsRoutesOptions): string {
-  return opts.skillsDir || process.env.SKILLS_DIR || '/app/skills';
+  return opts.skillsDir || userSkillsDir();
 }
 
 function skillFile(skillsDir: string, name: string): string {

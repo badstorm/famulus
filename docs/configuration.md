@@ -11,8 +11,7 @@ documents every key of the core). The Web UI edits it at `/config`; restart afte
 | `processing` | the poll interval of the agent loop (`POLL_INTERVAL_SECONDS`) |
 | `runs` | [runs](modules.md#runs): `max_parallel` (1), `idle_timeout_minutes` (90, 0 = never), `ask_timeout_minutes` (60, 0 = no limit); [memory](modules.md#memory): `conversation_summaries` (true), `search_all_workspaces` (false) |
 | `workspaces_dir` | where the workspaces' folders go (default `/data/workspaces`) |
-| `webui` | the Web UI, and its home page (PI Web) |
-| `piweb` | PI Web: projects root, session timeouts, how long a question waits for the owner, the agent's shell timeout |
+| `webui` | the Web UI |
 | `log` | the log level |
 | any other | a module's section (`mail`, `chat`, ...): see the module's documentation |
 

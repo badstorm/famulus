@@ -89,6 +89,16 @@ export function registeredSkillsDirs(): string[] {
   return [...moduleSkillDirs];
 }
 
+/** The owner's skills, editable from the Web UI: SKILLS_DIR. */
+export function userSkillsDir(): string {
+  return process.env.SKILLS_DIR || '/app/skills';
+}
+
+/** Every skills directory that exists, the modules' first and the owner's last (the later wins on a name clash). */
+export function allSkillsDirs(): string[] {
+  return [...moduleSkillDirs, userSkillsDir()].filter((dir, i, all) => all.indexOf(dir) === i && fs.existsSync(dir));
+}
+
 /** Skills from every module plus `skillsDir`; on a name clash the later directory wins. */
 export function loadAllSkills(skillsDir?: string): SkillInfo[] {
   const byName = new Map<string, SkillInfo>();

@@ -18,6 +18,8 @@ export interface HarnessContext {
   systemPrompt: string;
   /** Where the harness may keep its own state (profile, caches): inside the agent's data directory. */
   dataDir: string;
+  /** Skills directories (`<dir>/<name>/SKILL.md`) for every session: the modules' first, the owner's last (wins on a name clash). */
+  skillsDirs: string[];
 }
 
 /** An image passed with a prompt. */

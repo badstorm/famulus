@@ -5,7 +5,6 @@ import { spawn } from 'child_process';
 import { FastifyPluginAsync } from 'fastify';
 import { requireAuth } from '../auth/auth.middleware';
 import { logger } from '../../utils/logger';
-import { resolvePiAgentDir } from '../../ai/agent-dir';
 import { discoverModuleInstances } from '../../utils/module-registry';
 import type { ConfigTab } from '../../types/module';
 import { engineOf, fetchModelInfo, MALLEUS_DEFAULT_URL, MALLEUS_PROVIDER_ID } from '../../ai/malleus';
@@ -69,59 +68,13 @@ function getModuleConfigTabs(rawConfig?: any): ConfigTab[] {
   return Array.from(byId.values());
 }
 
-// Aggiorna agentDir/models.json per il provider OpenAI-compatible.
-export function writePiModelsJson(ai: any): void {
-  const baseUrl = (ai && ai.openai_base_url || '').trim();
-  const modelId = (ai && ai.openai_model_id || '').trim();
-  const providerId = (ai && ai.openai_provider_id || '').trim() || (engineOf(ai) === 'malleus' ? MALLEUS_PROVIDER_ID : 'openai');
-  if (!baseUrl || !modelId) return;
-
-  const agentDir = resolvePiAgentDir(ai && ai.agent_dir);
-  const modelsPath = path.join(agentDir, 'models.json');
-
-  let doc: any = { providers: {} };
-  try {
-    const parsed = JSON.parse(fs.readFileSync(modelsPath, 'utf8'));
-    if (parsed && typeof parsed === 'object') doc = parsed;
-  } catch {
-    // file assente/invalido: si parte da una struttura pulita
-  }
-  if (!doc.providers || typeof doc.providers !== 'object') doc.providers = {};
-
-  const model: any = { id: modelId };
-  if (ai.openai_model_display_name) model.name = ai.openai_model_display_name;
-  if (ai.openai_context_window) model.contextWindow = ai.openai_context_window;
-  if (ai.openai_max_tokens) model.maxTokens = ai.openai_max_tokens;
-  // solo se il server ha l'mmproj caricato
-  if (ai.openai_supports_images) model.input = ['text', 'image'];
-  if (ai.openai_reasoning) {
-    model.reasoning = true;
-    if (ai.openai_thinking_format) model.thinkingFormat = ai.openai_thinking_format;
-    if (ai.openai_thinking_level_map) model.thinkingLevelMap = ai.openai_thinking_level_map;
-  }
-
-  // apiKey e' richiesto dai provider non built-in: senza auth reale si usa un placeholder (i server locali lo ignorano).
-  doc.providers[providerId] = {
-    baseUrl,
-    api: 'openai-completions',
-    apiKey: (ai.api_key || '').trim() || 'none',
-    models: [model],
-  };
-
-  fs.mkdirSync(agentDir, { recursive: true });
-  const tmp = modelsPath + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(doc, null, 2) + '\n', 'utf8');
-  fs.renameSync(tmp, modelsPath);
-  logger.info(`PI models.json aggiornato: ${providerId}/${modelId} @ ${baseUrl}`);
-}
-
 // Costruisce i dati YAML da salvare: salvando da un tab vengono aggiornati SOLO i campi di quel tab, le altre sezioni restano intatte dal file su disco.
 function buildDataFromForm(existing: any, form: Record<string, string>) {
   const data: any = { ...(existing && typeof existing === 'object' ? existing : {}) };
   const tab = form.active_tab;
 
   if (tab === 'ai') {
-    // Solo provider PI SDK: il server OpenAI-compatible viene registrato nel catalogo modelli PI al momento del salvataggio.
+    // The harness registers the model of the ai section itself (famulus-pi: in memory, at start).
     const providerId = (form.ai_openai_provider_id || '').trim() || (form.ai_engine === 'openai' ? 'openai' : MALLEUS_PROVIDER_ID);
     const modelId = (form.ai_openai_model_id || '').trim();
     const ctx = getInt(form.ai_context_window, 0);
@@ -130,7 +83,6 @@ function buildDataFromForm(existing: any, form: Record<string, string>) {
       provider: 'pi',
       engine: form.ai_engine === 'openai' ? 'openai' : 'malleus',
       api_key: form.ai_api_key || '',
-      agent_dir: data.ai?.agent_dir || '',
       // Riferimento usato dall'harness pi: "<Provider ID>/<Model ID>"
       model_name: modelId ? `${providerId}/${modelId}` : '',
       openai_base_url: (form.ai_openai_base_url || '').trim(),
@@ -319,9 +271,6 @@ export const configRoutes: FastifyPluginAsync<ConfigRoutesOptions> = async funct
       // Validazione minimale prima di salvare
       yaml.dump(newData, { noRefs: true });
       writeConfigFile(newData);
-      if (activeTab === 'ai') {
-        writePiModelsJson(newData.ai);
-      }
       logger.info(`Configurazione salvata da /config (tab ${activeTab})`);
     } catch (err) {
       logger.error(`Errore nel salvataggio configurazione: ${err}`);

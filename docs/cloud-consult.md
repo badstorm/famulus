@@ -25,9 +25,9 @@ A change to `ai.cloud` takes effect at the next container start.
 
 - **The `consult_cloud` tool.** The agent calls it when it is stuck or before a decision that is hard to undo. The
   tool tells the agent to write one abstract question, with no names, amounts, codes or copied text.
-- **Automatically**, with `auto_escalate`: when a PI Web session stalls (`piweb.session_max_wait_ms`) or ends with no
-  answer, the local model writes a generic question from what it was doing, and the advice is sent back into the
-  same session, once.
+- **Automatically**, with `auto_escalate`: when a run stalls (`runs.idle_timeout_minutes`) or ends with no answer,
+  the local model writes a generic question from what it was doing, and the advice is sent back into the same
+  session, once.
 
 ## What leaves, and how it is checked
 

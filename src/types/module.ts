@@ -132,7 +132,7 @@ export interface ModuleContext {
 export interface BaseModule {
   /** Label in the Web UI status bar; with it the module's getHealthStatus() is shown. */
   readonly statusLabel?: string;
-  /** Variables for the agent's sessions and tools (e.g. a service URL), written before PI Web starts. */
+  /** Variables for the agent's sessions and tools (e.g. a service URL), set in the agent's environment at start. */
   sessionEnv?(config: any): Record<string, string | undefined>;
   /** Web UI routes, behind login. Render with reply.view('<template>', { active: '<nav id>', ... }). */
   webui?(app: FastifyInstance, ctx: WebUiContext): void | Promise<void>;

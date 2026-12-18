@@ -22,23 +22,24 @@ work. Any OpenAI-compatible server (llama.cpp, vLLM, Ollama) works too.
 ## How it works
 
 ```
-engine (Malleus, or any OpenAI-compatible server) → agent harness (pi) → sessions (PI Web)
+engine (Malleus, or any OpenAI-compatible server) → agent harness (pi) → runs in workspaces
                                    ↑
- Famulus core: agent loop · task queue and locks · PI Web projects · skills · Web UI · CLI
+ Famulus core: agent loop · runs, workspaces and memory · owner requests · skills · Web UI · CLI
  modules:      the agent harness · triggers (mailbox, webhooks, chat…) · connectors and tools for the agent · pages and settings
 ```
 
 The agent loop is an *agent harness*, provided by a module: [pi](https://pi.dev), through
-[`@duckpage/famulus-pi`](https://github.com/duckpage/famulus-pi), is the one `famulus init` adds. Its workspace and
-sessions are [PI Web](https://pi-web.dev). Famulus is the layer between them and the business. With the email module, for example, the full loop is:
+[`@duckpage/famulus-pi`](https://github.com/duckpage/famulus-pi), is the one `famulus init` adds. Famulus runs
+the agent's work itself: one folder per subject (a *workspace*), queued *runs*, and the memory of earlier work. It is
+the layer between the agent and the business. With the email module, for example, the full loop is:
 
 1. a mail arrives in the configured IMAP mailbox;
-2. Famulus opens (or reuses) a PI Web project for the sender, with the email, its attachments, an `AGENTS.md`
-   and the skills;
+2. Famulus queues a run in the sender's workspace, with the email and its attachments, the earlier messages of the
+   thread and the skills;
 3. a pi session works on it: it reads PDFs, spreadsheets and scans with the bundled tools, and uses the tools and
    skills the other modules add;
 4. the reply and its attachments go back by SMTP;
-5. the run stays inspectable in the Web UI, whose home page is the live PI Web view.
+5. the run, its events and a line in the workspace's `history.md` stay for the next time.
 
 When the local model is stuck, it can ask a cloud model how to reason about the problem, without sending any data
 ([Cloud consult](cloud-consult.md)).

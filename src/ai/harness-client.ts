@@ -5,6 +5,7 @@ import { BaseAiClient, AiOptions, AiResponse } from '../types/ai';
 import { AgentHarness, HarnessModel } from '../types/harness';
 import { agentDataDir, dataDir } from '../utils/data-path';
 import { logger } from '../utils/logger';
+import { allSkillsDirs } from '../utils/skills';
 import type { RunService } from '../runs/service';
 
 export const NO_HARNESS = 'No agent harness installed: add one to the project (famulus add @duckpage/famulus-pi)';
@@ -34,6 +35,7 @@ export class HarnessAiClient extends BaseAiClient {
       settings: this.config.extra?.[harness.id] || {},
       systemPrompt: this.systemPrompt,
       dataDir: path.join(agentDataDir(), 'harness', harness.id),
+      skillsDirs: allSkillsDirs(),
     }).catch((exc) => {
       this.ready = null; // a later call retries, e.g. once the model server is up
       throw exc;
