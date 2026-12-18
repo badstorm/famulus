@@ -56,7 +56,8 @@ export class HarnessAiClient extends BaseAiClient {
   // A run in the workspace of the directory: queued like any other, so it waits for a free model and is recorded.
   private async viaRun(runs: RunService, prompt: string, cwd: string, options: AiOptions): Promise<string> {
     const workspace = await runs.workspaces.get(`dir:${cwd}`, { name: path.basename(cwd), path: cwd });
-    const id = await runs.request({ workspace, prompt, origin: options.origin || 'analyze', ref: options.ref });
+    // A task's folder is not a subject's workspace: no history.md, no notes.
+    const id = await runs.request({ workspace, prompt, origin: options.origin || 'analyze', ref: options.ref, memory: false });
     const run = await runs.wait(id);
     if (run.status !== 'done') throw new Error(run.error || `run ${id} ended ${run.status}`);
     return run.answer;

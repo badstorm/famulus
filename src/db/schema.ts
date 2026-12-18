@@ -72,6 +72,12 @@ export const runs = sqliteTable('runs', {
   origin: text('origin').notNull(),
   ref: text('ref'),
   prompt: text('prompt').notNull(),
+  /** What arrived, in a few words (e.g. "Email from Rossi: order 42"), for history.md and searches. */
+  title: text('title'),
+  /** Where the run's files are, relative to the workspace (e.g. the email's folder). */
+  files: text('files'),
+  /** Whether the workspace memory applies: history.md, NOTES.md, the conversation's context. */
+  memory: integer('memory', { mode: 'boolean' }).notNull().default(true),
   /** Images passed with the prompt, as JSON. */
   attachments: text('attachments'),
   /** Continue the conversation's harness session instead of starting one. */
