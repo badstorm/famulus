@@ -13,6 +13,8 @@ export interface FamulusManifest {
   tools?: string;
   views?: string;
   static?: string;
+  /** Drizzle migrations of the module's tables (drizzle-kit's out folder), applied by the core before the module starts. */
+  migrations?: string;
   /** Project only: the modules the project installs. */
   modules?: string[];
 }
@@ -28,6 +30,9 @@ export interface ModuleSource {
   toolsDir?: string;
   viewsDir?: string;
   staticDir?: string;
+  migrationsDir?: string;
+  /** The package's name, which also names its migrations table. */
+  packageName?: string;
 }
 
 const PACKAGE_ROOT = path.resolve(__dirname, '..', '..');
@@ -118,6 +123,8 @@ function loadPackageSource(spec: string): ModuleSource {
     toolsDir: dirIf(dir, manifest.tools ?? 'tools'),
     viewsDir: dirIf(dir, manifest.views),
     staticDir: dirIf(dir, manifest.static),
+    migrationsDir: dirIf(dir, manifest.migrations),
+    packageName: pkg.name || path.basename(dir),
   };
 }
 

@@ -283,6 +283,11 @@ export { ACTIVITY_REGISTRY, KIND_LLM, STATUS_DONE, STATUS_ERROR } from './activi
 export type { SessionAsk, SessionAnswer, SessionQuestion, SessionQuestionOption, SessionAskHandler } from './questions';
 export { piWebSessionLock } from './modules/piweb-session-lock';
 export { DatabaseModule } from './modules/database';
+export type { EnqueueOptions } from './modules/database';
+export { agentTasks, consultations } from './db/schema';
+export { migrationsTable } from './db/migrate';
+export { affected } from './db/drizzle';
+export type { Db } from './db/drizzle';
 export { registerStatusProvider, unregisterStatusProvider } from './webui';
 export type { ServiceStatus } from './webui';
 export {

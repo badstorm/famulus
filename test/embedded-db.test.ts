@@ -14,7 +14,7 @@ test('the task queue works on the embedded database and survives a reopen', asyn
   assert.equal(db.isAvailable({}), true);
   await db.setup({});
   try {
-    const id = await db.enqueueTask('mail', 'message 1', undefined, undefined, '{"a":1}');
+    const id = await db.enqueueTask('mail', 'message 1', { payload: '{"a":1}' });
     const task = await db.dequeueTask();
     assert.equal(task.id, id);
     assert.equal(task.payload, '{"a":1}');

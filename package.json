@@ -27,6 +27,7 @@
   },
   "files": [
     "dist",
+    "drizzle",
     "tools",
     "skills",
     "piweb-plugins",
@@ -46,7 +47,8 @@
     "test": "rm -rf .test-build && tsc -p tsconfig.test.json && node --test \".test-build/**/*.test.js\"",
     "copy-assets": "rm -rf dist/webui/views dist/webui/static && cp -r src/webui/views dist/webui/views && mkdir -p dist/webui/static && cp -r src/webui/static/. dist/webui/static/ && cp src/webui/branding.yaml dist/webui/branding.yaml && npm run copy-vendor",
     "image": "podman build --format docker -f deploy/Containerfile -t famulus .",
-    "copy-vendor": "V=dist/webui/static/vendor && mkdir -p $V/bootstrap-icons && cp node_modules/bootstrap/dist/css/bootstrap.min.css node_modules/bootstrap/dist/js/bootstrap.bundle.min.js node_modules/htmx.org/dist/htmx.min.js $V/ && cp -r node_modules/bootstrap-icons/font/bootstrap-icons.min.css node_modules/bootstrap-icons/font/fonts $V/bootstrap-icons/"
+    "copy-vendor": "V=dist/webui/static/vendor && mkdir -p $V/bootstrap-icons && cp node_modules/bootstrap/dist/css/bootstrap.min.css node_modules/bootstrap/dist/js/bootstrap.bundle.min.js node_modules/htmx.org/dist/htmx.min.js $V/ && cp -r node_modules/bootstrap-icons/font/bootstrap-icons.min.css node_modules/bootstrap-icons/font/fonts $V/bootstrap-icons/",
+    "db:generate": "drizzle-kit generate --name"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.120.0",
@@ -63,6 +65,7 @@
     "bootstrap-icons": "1.11.3",
     "commander": "^15.0.0",
     "dotenv": "^17.4.2",
+    "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.1",
     "htmx.org": "2.0.3",
     "js-yaml": "^5.4.0",
@@ -79,6 +82,7 @@
     "@types/nunjucks": "^3.2.6",
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.1",
+    "drizzle-kit": "^0.31.11",
     "ts-node": "^10.9.2",
     "typescript": "^7.0.2"
   },

@@ -104,6 +104,8 @@ about one, it belongs in a module or in a generic extension point.
   test in `test/` (Node's test runner, against the built `dist/`). CI runs both, and the smoke test, on every pull
   request.
 - Smoke test: `node dist/index.js run -c config/config.example.yaml` starts and `/health` answers 200.
+- A change to `src/db/schema.ts` comes with its migration in the same pull request: `npm run db:generate <name>`
+  writes it into `drizzle/`. A migration that was released is never edited; the next change is a new one.
 - Image: `podman build --format docker -f deploy/Containerfile -t famulus .`
   (`--format docker` keeps the `HEALTHCHECK`).
 - Changes to the module contract or the Pi profile are tested end to end against a real model server, with the

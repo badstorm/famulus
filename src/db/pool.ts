@@ -60,6 +60,12 @@ export async function acquirePool(config: DbConfig | null | undefined, max: numb
   return db.pool;
 }
 
+/** The PGlite instance behind `pool` when it is the embedded one, else null. */
+export async function embeddedInstance(pool: Pool): Promise<any | null> {
+  const db = embedded ? await embedded.catch(() => null) : null;
+  return db && db.pool === pool ? db.pglite : null;
+}
+
 export async function releasePool(pool: Pool | null | undefined): Promise<void> {
   if (!pool) return;
   const db = embedded ? await embedded.catch(() => null) : null;

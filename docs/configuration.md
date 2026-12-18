@@ -43,3 +43,8 @@ Both speak the same SQL, so modules work the same on either. Moving from one to 
 the agent starts with an empty queue and the default Web UI password.
 
 Back up the embedded database by stopping the agent and copying `/data/db`.
+
+The tables are created and changed by versioned migrations ([Drizzle](https://orm.drizzle.team)), applied at start:
+the core's from `drizzle/` in the package, each module's from its own folder (see [Writing a module](modules.md)).
+A database from Famulus 0.1, made before migrations existed, is not upgraded: its tables move to the schema
+`legacy_v01`, untouched, and the agent starts with an empty queue.
