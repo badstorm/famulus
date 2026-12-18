@@ -1,44 +1,9 @@
 import { EventEmitter } from 'events';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { BaseAiClient, AiResponse } from './ai';
-import { agentDataDir } from '../utils/data-path';
-import { WorkspaceRef } from './workspace';
+import { BaseAiClient } from './ai';
 import type { AgentHarness } from './harness';
 import type { Db } from '../db/sqlite';
 import type { RunService } from '../runs/service';
-
-/** What a task receives: the config and the AI client, plus whatever the trigger adds. */
-export interface TaskContext {
-  config: any;
-  ai: BaseAiClient;
-  db?: any;
-  inputDir?: string;
-  outputDir?: string;
-  workspace?: WorkspaceRef;
-  event?: Record<string, any>;
-  [key: string]: any;
-}
-
-export abstract class AiTask {
-  abstract name: string;
-  abstract trigger: string;
-  kind: string = '';
-  requiredConfig: string[] = [];
-  promptFields: any[] = [];
-
-  isAvailable(config: any): boolean {
-    return this.requiredConfig.every(section => 
-      config[section] !== undefined && config[section] !== null
-    );
-  }
-
-  abstract buildPrompt(ctx: TaskContext): string;
-  abstract handleResponse(response: AiResponse, ctx: TaskContext): void;
-  
-  async execute(task: Record<string, any>, agent: any): Promise<void> {
-    throw new Error(`Task [${this.name}]: execute() non implementato`);
-  }
-}
 
 /** A field of a module's config tab: its key in the YAML section (dots for nested keys, e.g. "telegram.chat_id") and its widget on /config. */
 export interface ConfigTabField {
@@ -102,13 +67,12 @@ export type HookFn = (ctx: any, module: ModuleContext) => void | Promise<void>;
 /** A hook, optionally with a priority: lower runs first (default 100). */
 export type HookHandler = HookFn | { priority?: number; handler: HookFn };
 
-/** What a module receives in setup(): the agent, the other modules, the task registry, the event bus. */
+/** What a module receives in setup(): the agent, the other modules, the event bus, the database and the runs. */
 export interface ModuleContext {
   config: any;
   modules: Map<string, BaseModule>;
-  tasks: TaskRegistry;
   /**
-   * Agent events: `task.finished` ({ task, status, error }); `run.queued`, `run.started`, `run.finished` ({ run }),
+   * Agent events: `run.queued`, `run.started`, `run.finished` ({ run }),
    * `run.text` ({ runId, delta }), `run.tool` ({ runId, phase, name, ... }), `run.request` ({ request }),
    * `request.answered` ({ requestId, runId, status, answers }); plus any a module emits.
    */
@@ -151,8 +115,6 @@ export abstract class BaseModule {
   configTabs: ConfigTab[] = [];
   /** Modules that must be loaded (and set up) before this one; missing = this module is skipped. */
   dependsOn: string[] = [];
-  /** Tasks the module brings, registered when the module is loaded. */
-  tasks: AiTask[] = [];
   /** Handlers for named pipelines run by other modules (see PipelineContext). */
   hooks: Record<string, HookHandler> = {};
 
@@ -176,7 +138,8 @@ export abstract class BaseModule {
     return { state: 'unknown' };
   }
 
-  async poll(modules: Map<string, BaseModule>, ai: BaseAiClient, tasks: TaskRegistry): Promise<void> {
+  /** Called at every tick of the agent loop (processing.poll_interval_seconds): e.g. read a mailbox. */
+  async poll(modules: Map<string, BaseModule>, ai: BaseAiClient): Promise<void> {
     // Trigger modules override this
   }
 
@@ -184,84 +147,3 @@ export abstract class BaseModule {
     return `<Module ${this.name}>`;
   }
 }
-
-export class TaskRegistry {
-  private tasks: AiTask[] = [];
-
-  // Built-in tasks, then the modules' tasks, then AGENT_TASKS_DIR (pack): the last match wins, so later ones override.
-  discover(config: any, moduleTasks: AiTask[] = []): void {
-    this.discoverDir(path.join(__dirname, '..', 'tasks'), config);
-    for (const task of moduleTasks) {
-      if (!task.isAvailable(config)) continue;
-      this.tasks.push(task);
-      logger.info(`Task loaded:     [${task.name}] trigger=${task.trigger} (module)`);
-    }
-    if (process.env.AGENT_TASKS_DIR) this.discoverDir(process.env.AGENT_TASKS_DIR, config);
-  }
-
-  private discoverDir(tasksDir: string, config: any): void {
-    if (!fs.existsSync(tasksDir)) return;
-    const taskFiles = fs.readdirSync(tasksDir).filter(f => (f.endsWith('.ts') || f.endsWith('.js')) && !f.endsWith('.d.ts') && !f.startsWith('_'));
-    for (const file of taskFiles) {
-      try {
-        const module = require(path.join(tasksDir, file));
-        if (module.TASK && module.TASK.isAvailable(config)) {
-          this.tasks.push(module.TASK);
-          logger.info(`Task loaded:     [${module.TASK.name}] trigger=${module.TASK.trigger}`);
-        }
-      } catch (exc) {
-        logger.warn(`Task skipped: [${file}] import failed: ${exc}`);
-      }
-    }
-  }
-
-  register(task: AiTask): void {
-    this.tasks.push(task);
-  }
-
-  getTasks(trigger: string): AiTask[] {
-    return this.tasks.filter(t => t.trigger === trigger);
-  }
-
-  getTaskByKind(kind: string): AiTask | undefined {
-    // Ultimo match vince: i task del fork (AGENT_TASKS_DIR) sono scoperti dopo quelli di libreria, quindi sovrascrivono un eventuale default.
-    return [...this.tasks].reverse().find(t => t.kind === kind);
-  }
-
-  async execute(trigger: string, ctx: TaskContext): Promise<void> {
-    const tasks = this.getTasks(trigger);
-    if (tasks.length === 0) {
-      logger.debug(`Nessun task per trigger '${trigger}'`);
-      return;
-    }
-
-    for (const task of tasks) {
-      logger.info(`Eseguo task [${task.name}] (trigger=${trigger})`);
-      const prompt = task.buildPrompt(ctx);
-      const cwd = ctx.outputDir || ctx.inputDir || `${agentDataDir()}/output`;
-      
-      const response = await ctx.ai.analyze(prompt, { cwd });
-      
-      if (!response.content.trim()) {
-        throw new Error(`Task [${task.name}]: risposta AI vuota`);
-      }
-      
-      task.handleResponse(response, ctx);
-      logger.info(`Task [${task.name}] completato`);
-    }
-  }
-
-  getAllPromptFields(): any[] {
-    const fields: any[] = [];
-    for (const task of this.tasks) {
-      for (const f of task.promptFields) {
-        fields.push({ ...f, taskName: task.name });
-      }
-    }
-    return fields;
-  }
-}
-
-import * as fs from 'fs';
-import * as path from 'path';
-import { logger } from '../utils/logger';

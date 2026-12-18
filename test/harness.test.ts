@@ -114,3 +114,12 @@ test('the config gives the harness the model details and its own section', () =>
   assert.equal(config.ai.openaiReasoning, undefined);
   assert.deepEqual(config.extra.pi, { bash_timeout_s: 60 });
 });
+
+test("the system prompt is the owner's, then the core's work rules and the active modules", () => {
+  const agent = new FamulusAgent(config);
+  const prompt: string = (agent as any).buildSystemPrompt();
+  assert.match(prompt, /^You help\.\n\n## How you work\n/);
+  assert.match(prompt, /Do not install packages/);
+  assert.doesNotMatch(prompt, /npx install/);
+  assert.match(prompt, /## Active modules\n- database: /);
+});

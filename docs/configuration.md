@@ -25,14 +25,14 @@ documents every key of the core). The Web UI edits it at `/config`; restart afte
 | `DATA_DIR` | the data directory (`/data` in the image): config, the database `famulus.db`, Web UI login |
 | `FAMULUS_PROJECT_DIR` | the project whose `package.json` lists the modules (`/app/project` in a project image) |
 | `SKILLS_DIR`, `TOOLS_DIR`, `BRANDING_PATH` | the user's skills (editable from the Web UI), the agent's tools, the branding file |
-| `AGENT_MODULES_DIR`, `AGENT_TASKS_DIR`, `AGENT_VIEWS_DIR` | directories scanned for modules, tasks and views written before packages |
+| `AGENT_MODULES_DIR`, `AGENT_VIEWS_DIR` | directories scanned for modules and views written before packages |
 
 Modules read their own variables (e.g. `MAIL_PASSWORD`): see each module's documentation.
 
 ## Database
 
-Each agent has its own database: one SQLite file, `/data/famulus.db`, with the task queue, the activity log, the
-consultations and the tables of the modules. Nothing to install or configure; agents do not share a database, they
+Each agent has its own database: one SQLite file, `/data/famulus.db`, with the workspaces, runs and owner requests,
+the consultations and the tables of the modules. Nothing to install or configure; agents do not share a database, they
 talk to each other through [famulus-link](https://github.com/duckpage/famulus-link).
 
 The tables are created and changed by versioned migrations ([Drizzle](https://orm.drizzle.team)), applied at start:

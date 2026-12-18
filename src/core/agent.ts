@@ -1,7 +1,7 @@
 import { Config } from '../config';
 import { BaseAiClient } from '../types/ai';
 import { EventEmitter } from 'events';
-import { BaseModule, TaskRegistry, AiTask, ModuleContext, PipelineContext } from '../types/module';
+import { BaseModule, ModuleContext, PipelineContext } from '../types/module';
 import { loadModuleSources, moduleInstances, orderByDependencies } from './module-loader';
 import { HarnessAiClient, NO_HARNESS } from '../ai/harness-client';
 import { AgentHarness } from '../types/harness';
@@ -11,19 +11,11 @@ import { RunService } from '../runs/service';
 import { parseRunsConfig } from '../runs/types';
 import { completeLocal, noReasoningFields } from '../runs/memory';
 
-export class PauseRequested extends Error {
-  constructor() {
-    super('Pause requested by web UI');
-    this.name = 'PauseRequested';
-  }
-}
-
 export class FamulusAgent {
   modules: Map<string, BaseModule> = new Map();
-  tasks: TaskRegistry;
   ai: BaseAiClient;
   config: Config;
-  /** Agent events: `task.finished` ({ task, status, error }) after each queued task; `run.*` and `request.answered` (see RunService). */
+  /** Agent events: `run.*` and `request.answered` (see RunService), plus any a module emits. */
   events = new EventEmitter();
   /** Promesse di setup dei moduli asincroni: run() le attende prima del primo tick. */
   private _setupPromises: Promise<void>[] = [];
@@ -33,9 +25,7 @@ export class FamulusAgent {
 
   constructor(config: Config) {
     this.config = config;
-    this.tasks = new TaskRegistry();
     this.discoverModules();
-    this.tasks.discover(config, Array.from(this.modules.values()).flatMap((m) => m.tasks || []));
     this.runs = this.createRunService(config);
     this.ai = this.createAiClient(config);
     CONSULT.configure(config.ai.cloud, {
@@ -94,7 +84,6 @@ export class FamulusAgent {
     return {
       config: this.config,
       modules: this.modules,
-      tasks: this.tasks,
       events: this.events,
       runPipeline: (name, ctx) => this.runPipeline(name, ctx),
       agent: this,
@@ -157,16 +146,20 @@ export class FamulusAgent {
     return harnesses.find((e) => e.id === this.config.ai.provider) || (harnesses.length === 1 ? harnesses[0] : null);
   }
 
+  /** The core's rules for the agent, after the owner's system prompt. */
+  static readonly WORK_RULES = [
+    '## How you work',
+    '- You work in the folder of the current piece of work (your working directory) and its subfolders. Do not read or change files outside it, except the skills and tools you are given.',
+    '- Do not install packages or programs: use the tools and skills you have. If something you need is missing, say so in your answer.',
+    '- Do not search or browse the web unless the request or a skill asks for it.',
+  ].join('\n');
+
   private buildSystemPrompt(): string {
-    const base = this.config.ai.defaultSystemPrompt;
-    
-    if (this.modules.size === 0) return base;
-    
-    const modulesList = Array.from(this.modules.values())
-      .map(m => `- ${m.name}: ${m.description}`)
-      .join('\n');
-    
-    return `${base}\n\nModuli attivi (capacità disponibili):\n${modulesList}\n\nSe devi installare librerie aggiuntive usa:\nnpx install <pacchetto>\nI file generati vanno salvati nella directory di output dell'agente.`;
+    const parts = [this.config.ai.defaultSystemPrompt.trim(), FamulusAgent.WORK_RULES];
+    if (this.modules.size) {
+      parts.push(`## Active modules\n${Array.from(this.modules.values()).map((m) => `- ${m.name}: ${m.description}`).join('\n')}`);
+    }
+    return parts.filter(Boolean).join('\n\n');
   }
 
   async run(): Promise<void> {
@@ -190,85 +183,14 @@ export class FamulusAgent {
     }
   }
 
+  // Every module polls its source (a mailbox, an API); the work they request runs on the run service.
   private async tick(): Promise<void> {
-    // Poll modules
     for (const module of this.modules.values()) {
       try {
-        await module.poll(this.modules, this.ai, this.tasks);
+        await module.poll(this.modules, this.ai);
       } catch (exc) {
         logger.error(`[${module.name}] poll failed: ${exc}`);
       }
-    }
-
-    // Process task queue
-    await this.processTaskQueue();
-
-    // Print stats
-    const db = this.modules.get('database');
-    if (db) {
-      const stats = await (db as any).getStats();
-      logger.info(`${stats.toString()}`);
-    }
-  }
-
-  private async processTaskQueue(): Promise<void> {
-    const db = this.modules.get('database');
-    if (!db) return;
-    
-    await (db as any).requeueFailedTasks();
-    const task = await (db as any).dequeueTask();
-    
-    if (!task) return;
-    
-    logger.info(`Task [${task.id}] in lavorazione: ${task.reference}`);
-    
-    try {
-      await this.executeTask(task);
-      await (db as any).finishTask(task.id, 'done');
-      this.emitTaskFinished(task, 'done');
-      logger.info(`Task [${task.id}] completato`);
-    } catch (exc: any) {
-      if (exc instanceof PauseRequested) {
-        logger.info(`Task [${task.id}] interrotto: pausa richiesta durante l'esecuzione`);
-      } else if (exc.name === 'RetryableTaskError' || exc.retryable === true) {
-        logger.info(`Task [${task.id}] rinviato: ${exc.message}`);
-        await (db as any).requeueTask(task.id);
-      } else {
-        logger.error(`Task [${task.id}] fallito: ${exc.message}`, exc.stack);
-        await (db as any).finishTask(task.id, 'error', exc.message);
-        this.emitTaskFinished(task, 'error', exc);
-      }
-    }
-  }
-
-  private emitTaskFinished(task: Record<string, any>, status: 'done' | 'error', error?: any): void {
-    try {
-      this.events.emit('task.finished', { task, status, error });
-    } catch (exc: any) {
-      logger.warning(`task.finished listener failed: ${exc?.message || exc}`);
-    }
-  }
-
-  private async executeTask(task: Record<string, any>): Promise<void> {
-    const kind = task.kind;
-    const handler = this.tasks.getTaskByKind(kind);
-    
-    if (handler) {
-      await handler.execute(task, this);
-    } else {
-      logger.warning(`Task [${task.id}] kind='${kind}' non gestito, scartato`);
-    }
-  }
-
-  // Task pause/resume
-  async isTaskPaused(taskId: number): Promise<boolean> {
-    const db = this.modules.get('database');
-    return db ? await (db as any).isTaskPaused(taskId) : false;
-  }
-
-  async checkAbort(taskId: number): Promise<void> {
-    if (await this.isTaskPaused(taskId)) {
-      throw new PauseRequested();
     }
   }
 }
