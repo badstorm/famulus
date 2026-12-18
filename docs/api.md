@@ -1,0 +1,53 @@
+# Client API
+
+The app, the CLI and later device nodes work with a Famulus agent through one API: JSON over HTTP under `/api/v1`,
+on the agent's server (port 3000 in the image), next to `/health` and the webhooks of the modules. Every route is in
+[openapi.yaml](openapi.yaml); a test checks that the file lists exactly the routes the server has.
+
+## Tokens
+
+Every route needs a device token, `Authorization: Bearer <token>`. Only the token's hash is stored, with the
+device's name and its last use. To get one:
+
+- for the owner's password: `POST /api/v1/auth/token` with `{ "password": "...", "device": "Marco phone" }`. While the
+  password is still the default one (`admin`), no token is given out: set it first. Ten wrong passwords in 15
+  minutes from one address are refused for a while.
+- on the agent's machine, the CLI creates one directly in the data directory (`famulus token create`, #22).
+
+`GET /api/v1/tokens` lists them; `DELETE /api/v1/tokens/<id>` revokes one, and its requests are refused from then on.
+
+```sh
+TOKEN=$(curl -s -X POST localhost:3000/api/v1/auth/token -H 'content-type: application/json' \
+  -d '{"password":"…","device":"laptop"}' | jq -r .token)
+curl -s localhost:3000/api/v1/status -H "Authorization: Bearer $TOKEN"
+```
+
+## What it serves
+
+| | |
+|---|---|
+| `GET /status` | version, harness and model, modules with their health, runs by status, open questions |
+| `GET /runs`, `GET /runs/<id>`, `GET /runs/<id>/events` | the [runs](modules.md#runs), newest first, and what happened in one |
+| `POST /runs`, `POST /runs/<id>/cancel` | work for the agent (`{ "workspace": "api:notes", "prompt": "…" }`), and stopping it |
+| `GET /workspaces`, `GET /workspaces/<id>` | the workspaces; one with its `history.md`, `NOTES.md` and conversations |
+| `GET /requests`, `POST /requests/<id>/answer` | the agent's questions, and answering them like the chat does |
+| `GET /events` | live events (server-sent events) |
+| `GET /config` | the configuration, secrets masked |
+| `GET /skills`, `GET/PUT/DELETE /skills/<name>` | the owner's skills |
+| `GET /consultations`, `GET /logs` | cloud consultations, the last lines of the log |
+
+## Live events
+
+`GET /api/v1/events` is a stream of server-sent events: `run.queued`, `run.started`, `run.text` (the agent's text as it
+writes), `run.tool`, `run.request` (a question for the owner), `run.finished`, `request.answered`. A comment every
+25 seconds keeps the connection open through proxies. A browser's `EventSource`, which cannot set headers, passes the
+token as `?access_token=`.
+
+```sh
+curl -N localhost:3000/api/v1/events -H "Authorization: Bearer $TOKEN"
+```
+
+## Exposing it
+
+The API works the same on a private network and behind a TLS proxy on the Internet: the deployment decides. On the
+Internet, put it behind HTTPS only; tokens travel in a header on every request.

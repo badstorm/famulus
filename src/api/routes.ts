@@ -1,0 +1,334 @@
+// The client API (#20): /api/v1 for the app, the CLI and later device nodes. Every route needs a device token except
+// the one that gives tokens out. The routes are listed in docs/openapi.yaml (a test checks it).
+import * as fs from 'fs';
+import * as path from 'path';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { CONSULT } from '../consult/consult';
+import { FileAuthStore } from '../webui/auth/store';
+import { logBroadcaster } from '../webui/streaming';
+import { HISTORY_FILE, NOTES_FILE } from '../runs/memory';
+import { loadSkillsFromDir, userSkillsDir } from '../utils/skills';
+import { logger } from '../utils/logger';
+import { DeviceTokens, type DeviceToken } from './tokens';
+import type { RunService } from '../runs/service';
+
+export interface ApiOptions {
+  /** The agent in this process: its runs, modules, config, harness and event bus. */
+  agent: {
+    runs: RunService | null;
+    modules: Map<string, any>;
+    config: any;
+    events: import('events').EventEmitter;
+    harness?: { id: string } | null;
+  };
+  /** The YAML file the agent runs on, for GET /config. */
+  configPath?: string;
+}
+
+/** The events a client can follow live on GET /events. */
+export const API_EVENTS = ['run.queued', 'run.started', 'run.text', 'run.tool', 'run.request', 'run.finished', 'request.answered'];
+
+const VERSION: string = (() => {
+  try {
+    return require(path.resolve(__dirname, '..', '..', 'package.json')).version;
+  } catch {
+    return '';
+  }
+})();
+
+const SECRET_KEY = /(password|secret|token|api_?key|private_?key)$/i;
+
+/** The config with every secret value replaced by "***" (keys named like password, token, secret, api_key). */
+export function maskSecrets(value: any, key = ''): any {
+  if (Array.isArray(value)) return value.map((v) => maskSecrets(v));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, maskSecrets(v, k)]));
+  }
+  return SECRET_KEY.test(key) && value !== '' && value != null ? '***' : value;
+}
+
+const SKILL_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
+const MAX_FILE = 200_000;
+
+function readText(file: string): string | null {
+  try {
+    const text = fs.readFileSync(file, 'utf8');
+    return text.length > MAX_FILE ? `${text.slice(0, MAX_FILE)}\n…` : text;
+  } catch {
+    return null;
+  }
+}
+
+class HttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+const bad = (message: string) => new HttpError(400, message);
+const notFound = (what: string) => new HttpError(404, `${what} not found`);
+const intParam = (value: any, what: string) => {
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 1) throw bad(`${what} must be a positive integer`);
+  return n;
+};
+
+// Failed password attempts per address: after 10 in 15 minutes, the address waits.
+const failures = new Map<string, number[]>();
+function tooManyFailures(ip: string): boolean {
+  const now = Date.now();
+  const recent = (failures.get(ip) || []).filter((t) => now - t < 15 * 60_000);
+  failures.set(ip, recent);
+  return recent.length >= 10;
+}
+
+export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise<void> {
+  const { agent } = opts;
+  const runs = () => {
+    if (!agent.runs) throw new HttpError(503, 'the agent has no database: runs are not available');
+    return agent.runs;
+  };
+  const db = () => {
+    const database = agent.modules.get('database');
+    if (!database?.db) throw new HttpError(503, 'the database is not ready');
+    return database.db;
+  };
+  const tokens = new DeviceTokens(db);
+
+  app.setErrorHandler((error: any, _request, reply) => {
+    const status = error instanceof HttpError ? error.status : error.statusCode && error.statusCode < 500 ? error.statusCode : 500;
+    if (status >= 500) logger.error(`api: ${error?.stack || error}`);
+    reply.code(status).send({ error: error?.message || String(error) });
+  });
+
+  // Every route needs a device token, except the one that gives tokens out.
+  app.addHook('onRequest', async (request: FastifyRequest & { device?: DeviceToken }, reply: FastifyReply) => {
+    if (request.method === 'POST' && request.routeOptions.url === '/api/v1/auth/token') return;
+    const header = String(request.headers.authorization || '');
+    // EventSource in a browser cannot set headers: GET /events also takes ?access_token=.
+    const query: any = request.query || {};
+    const token = header.startsWith('Bearer ') ? header.slice(7).trim()
+      : request.routeOptions.url === '/api/v1/events' ? String(query.access_token || '') : '';
+    const device = await tokens.verify(token);
+    if (!device) return reply.code(401).send({ error: 'a valid device token is needed (Authorization: Bearer <token>)' });
+    request.device = device;
+  });
+
+  // --- auth and devices ---
+
+  app.post('/auth/token', async (request, reply) => {
+    const body: any = request.body || {};
+    const ip = request.ip;
+    if (tooManyFailures(ip)) return reply.code(429).send({ error: 'too many failed attempts: try again later' });
+    // Read at every request: the CLI may have changed the password while the agent runs.
+    const owner = new FileAuthStore();
+    if (!(await owner.validatePassword(String(body.password || '')))) {
+      failures.get(ip)!.push(Date.now());
+      return reply.code(401).send({ error: 'wrong password' });
+    }
+    if (await owner.isDefaultPassword()) {
+      return reply.code(403).send({ error: "the owner's password is still the default one: set it first (famulus owner password)" });
+    }
+    const created = await tokens.create(String(body.device || ''));
+    logger.info(`api: token ${created.id} created for device "${String(body.device).trim()}"`);
+    return reply.code(201).send(created);
+  });
+
+  app.get('/tokens', async () => ({ tokens: await tokens.list() }));
+
+  app.delete('/tokens/:id', async (request) => {
+    const id = intParam((request.params as any).id, 'id');
+    if (!(await tokens.revoke(id))) throw notFound(`token ${id}`);
+    logger.info(`api: token ${id} revoked`);
+    return { revoked: id };
+  });
+
+  // --- status ---
+
+  app.get('/status', async () => {
+    const modules = Array.from(agent.modules.values()).map((m: any) => {
+      let health: any = { state: 'unknown' };
+      try {
+        health = m.getHealthStatus?.() || health;
+      } catch (exc: any) {
+        health = { state: 'error', message: String(exc?.message || exc) };
+      }
+      return { name: m.name, description: m.description, health };
+    });
+    const r = agent.runs;
+    return {
+      version: VERSION,
+      harness: agent.harness?.id || null,
+      model: agent.config?.ai?.modelName || null,
+      modules,
+      runs: r ? await r.counts() : {},
+      openRequests: r ? (await r.owner.open()).length : 0,
+      consult: { model: CONSULT.cloudModel, enabled: CONSULT.enabled, paused: CONSULT.paused },
+    };
+  });
+
+  // --- runs ---
+
+  app.get('/runs', async (request) => {
+    const q: any = request.query || {};
+    return {
+      runs: await runs().list({
+        status: q.status || undefined,
+        origin: q.origin || undefined,
+        workspaceId: q.workspace ? intParam(q.workspace, 'workspace') : undefined,
+        before: q.before ? intParam(q.before, 'before') : undefined,
+        limit: q.limit ? intParam(q.limit, 'limit') : undefined,
+      }),
+    };
+  });
+
+  app.get('/runs/:id', async (request) => {
+    const run = await runs().get(intParam((request.params as any).id, 'id'));
+    if (!run) throw notFound('run');
+    return run;
+  });
+
+  app.get('/runs/:id/events', async (request) => {
+    const id = intParam((request.params as any).id, 'id');
+    if (!(await runs().get(id))) throw notFound('run');
+    return { events: await runs().events(id) };
+  });
+
+  app.post('/runs', async (request: FastifyRequest & { device?: DeviceToken }, reply) => {
+    const body: any = request.body || {};
+    const key = String(body.workspace || '').trim();
+    const prompt = String(body.prompt || '').trim();
+    if (!key) throw bad('workspace (a key, e.g. "api:notes") is needed');
+    if (!prompt) throw bad('prompt is needed');
+    const r = runs();
+    const workspace = await r.workspaces.get(key, { name: body.workspaceName ? String(body.workspaceName) : undefined });
+    const conversation = body.conversation ? await r.conversations.get(workspace, String(body.conversation)) : undefined;
+    const id = await r.request({
+      workspace, conversation, prompt, origin: 'api', ref: `device:${request.device?.id ?? ''}`,
+      continueSession: body.continueSession === true, title: body.title ? String(body.title) : undefined,
+    });
+    return reply.code(201).send({ id });
+  });
+
+  app.post('/runs/:id/cancel', async (request) => {
+    const id = intParam((request.params as any).id, 'id');
+    if (!(await runs().cancel(id))) throw new HttpError(409, `run ${id} is not queued or running`);
+    return { cancelled: id };
+  });
+
+  // --- workspaces ---
+
+  app.get('/workspaces', async () => ({ workspaces: await runs().workspaces.list() }));
+
+  app.get('/workspaces/:id', async (request) => {
+    const r = runs();
+    const workspace = await r.workspaces.byId(intParam((request.params as any).id, 'id'));
+    if (!workspace) throw notFound('workspace');
+    return {
+      ...workspace,
+      history: readText(path.join(workspace.path, HISTORY_FILE)),
+      notes: readText(path.join(workspace.path, NOTES_FILE)),
+      conversations: await r.conversations.list(workspace),
+    };
+  });
+
+  // --- the agent's questions ---
+
+  app.get('/requests', async (request) => {
+    const q: any = request.query || {};
+    return { requests: await runs().owner.list(String(q.status || 'open'), q.limit ? intParam(q.limit, 'limit') : undefined) };
+  });
+
+  app.post('/requests/:id/answer', async (request) => {
+    const id = intParam((request.params as any).id, 'id');
+    const body: any = request.body || {};
+    if (body.answers != null && !Array.isArray(body.answers)) throw bad('answers must be a list of { id, values, text }, or null to skip');
+    const r = runs();
+    if (!(await r.owner.get(id))) throw notFound('request');
+    if (!(await r.owner.answer(id, body.answers ?? null))) throw new HttpError(409, `request ${id} is no longer open`);
+    return { answered: id };
+  });
+
+  // --- live events ---
+
+  app.get('/events', async (request, reply) => {
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, {
+      'content-type': 'text/event-stream; charset=utf-8',
+      'cache-control': 'no-cache',
+      connection: 'keep-alive',
+      'x-accel-buffering': 'no',
+    });
+    res.write(': connected\n\n');
+    let seq = 0;
+    const listeners = API_EVENTS.map((name) => {
+      const listener = (payload: any) => {
+        res.write(`id: ${++seq}\nevent: ${name}\ndata: ${JSON.stringify(payload)}\n\n`);
+      };
+      agent.events.on(name, listener);
+      return [name, listener] as const;
+    });
+    const ping = setInterval(() => res.write(': ping\n\n'), 25_000);
+    request.raw.on('close', () => {
+      clearInterval(ping);
+      for (const [name, listener] of listeners) agent.events.off(name, listener);
+    });
+  });
+
+  // --- config, skills, consultations, logs ---
+
+  app.get('/config', async () => {
+    if (!opts.configPath || !fs.existsSync(opts.configPath)) throw notFound('config file');
+    const yaml = require('js-yaml');
+    return { path: opts.configPath, config: maskSecrets(yaml.load(fs.readFileSync(opts.configPath, 'utf8')) || {}) };
+  });
+
+  const skillFile = (name: string) => {
+    if (!SKILL_NAME.test(name)) throw bad('a skill name has letters, digits, "-" and "_"');
+    return path.join(userSkillsDir(), name, 'SKILL.md');
+  };
+
+  app.get('/skills', async () => ({
+    dir: userSkillsDir(),
+    skills: loadSkillsFromDir(userSkillsDir()).map((s) => ({ name: s.name, description: s.description, folder: s.folderName })),
+  }));
+
+  app.get('/skills/:name', async (request) => {
+    const name = String((request.params as any).name);
+    const content = readText(skillFile(name));
+    if (content == null) throw notFound(`skill ${name}`);
+    return { name, content };
+  });
+
+  app.put('/skills/:name', async (request) => {
+    const name = String((request.params as any).name);
+    const content = String((request.body as any)?.content || '');
+    if (!/^---\s*\n[\s\S]*?\bdescription:/m.test(content)) throw bad('a skill starts with a front matter that has a description');
+    const file = skillFile(name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content, 'utf8');
+    logger.info(`api: skill ${name} saved`);
+    return { saved: name };
+  });
+
+  app.delete('/skills/:name', async (request) => {
+    const name = String((request.params as any).name);
+    const file = skillFile(name);
+    if (!fs.existsSync(file)) throw notFound(`skill ${name}`);
+    fs.rmSync(path.dirname(file), { recursive: true, force: true });
+    logger.info(`api: skill ${name} deleted`);
+    return { deleted: name };
+  });
+
+  app.get('/consultations', async (request) => {
+    const q: any = request.query || {};
+    return { consultations: await CONSULT.recent(q.limit ? intParam(q.limit, 'limit') : 50) };
+  });
+
+  app.get('/logs', async (request) => {
+    const q: any = request.query || {};
+    const lines = Math.min(q.lines ? intParam(q.lines, 'lines') : 200, 1000);
+    return { lines: logBroadcaster.getHistory().slice(-lines) };
+  });
+}

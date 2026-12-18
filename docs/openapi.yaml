@@ -1,0 +1,278 @@
+openapi: 3.1.0
+info:
+  title: Famulus client API
+  version: v1
+  description: |
+    The API of a Famulus agent, for the app, the CLI and later device nodes (#20). JSON over HTTP under /api/v1 on the
+    agent's server (port 3000 in the image). Every route needs a device token (`Authorization: Bearer <token>`)
+    except POST /auth/token. Errors are `{ "error": "<message>" }` with the HTTP status.
+servers:
+  - url: /api/v1
+security:
+  - deviceToken: []
+components:
+  securitySchemes:
+    deviceToken:
+      type: http
+      scheme: bearer
+      description: A device token from POST /auth/token or `famulus token create`. Only its hash is stored.
+  parameters:
+    id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    skill:
+      name: name
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$' }
+  schemas:
+    Workspace:
+      type: object
+      properties:
+        id: { type: integer }
+        key: { type: string, description: 'Chosen by the module, e.g. email:<address>' }
+        name: { type: string }
+        path: { type: string }
+    Run:
+      type: object
+      properties:
+        id: { type: integer }
+        status: { type: string, enum: [queued, running, waiting_owner, done, error, interrupted] }
+        origin: { type: string, description: 'The module that requested it, or api' }
+        ref: { type: [string, 'null'] }
+        workspace: { $ref: '#/components/schemas/Workspace' }
+        conversationId: { type: [integer, 'null'] }
+        prompt: { type: string }
+        title: { type: [string, 'null'] }
+        files: { type: [string, 'null'] }
+        answer: { type: string }
+        error: { type: [string, 'null'] }
+        parentRunId: { type: [integer, 'null'] }
+        createdAt: { type: string, format: date-time }
+        startedAt: { type: [string, 'null'], format: date-time }
+        finishedAt: { type: [string, 'null'], format: date-time }
+    OwnerRequest:
+      type: object
+      properties:
+        id: { type: integer }
+        kind: { type: string, enum: [question] }
+        status: { type: string, enum: [open, answered, skipped, expired, cancelled] }
+        message: { type: string }
+        questions:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              question: { type: string }
+              detail: { type: string }
+              options: { type: array, items: { type: object, properties: { value: { type: string }, label: { type: string }, detail: { type: string } } } }
+              multiple: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: [string, 'null'], format: date-time }
+        run:
+          type: object
+          properties:
+            id: { type: integer }
+            origin: { type: string }
+            ref: { type: [string, 'null'] }
+            workspace: { $ref: '#/components/schemas/Workspace' }
+            conversationId: { type: [integer, 'null'] }
+    Answer:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string, description: The question's id }
+        values: { type: array, items: { type: string }, description: Chosen option values }
+        text: { type: string, description: Free text }
+    DeviceToken:
+      type: object
+      properties:
+        id: { type: integer }
+        device: { type: string }
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: [string, 'null'], format: date-time }
+        revokedAt: { type: [string, 'null'], format: date-time }
+paths:
+  /auth/token:
+    post:
+      summary: A device token, given for the owner's password
+      description: Refused (403) while the owner's password is still the default one. Ten failed attempts in 15 minutes from one address get 429.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, device]
+              properties:
+                password: { type: string }
+                device: { type: string, description: 'A name for the device, e.g. "Marco phone"' }
+      responses:
+        '201': { description: 'The token: shown only now', content: { application/json: { schema: { type: object, properties: { id: { type: integer }, token: { type: string } } } } } }
+        '401': { description: Wrong password }
+        '403': { description: The owner's password is the default one }
+        '429': { description: Too many failed attempts }
+  /tokens:
+    get:
+      summary: The device tokens, revoked ones included
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { tokens: { type: array, items: { $ref: '#/components/schemas/DeviceToken' } } } } } } }
+  /tokens/{id}:
+    delete:
+      summary: Revokes a token
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: Revoked }
+        '404': { description: Unknown or already revoked }
+  /status:
+    get:
+      summary: Version, harness and model, modules with their health, runs by status, open requests, cloud consult
+      responses:
+        '200': { description: OK }
+  /runs:
+    get:
+      summary: Runs, newest first
+      parameters:
+        - { name: status, in: query, schema: { type: string } }
+        - { name: origin, in: query, schema: { type: string } }
+        - { name: workspace, in: query, schema: { type: integer }, description: A workspace id }
+        - { name: before, in: query, schema: { type: integer }, description: 'Only runs with a smaller id: the next page' }
+        - { name: limit, in: query, schema: { type: integer, maximum: 500, default: 50 } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { runs: { type: array, items: { $ref: '#/components/schemas/Run' } } } } } } }
+    post:
+      summary: Queues a run (origin api)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workspace, prompt]
+              properties:
+                workspace: { type: string, description: 'A workspace key, created on first use, e.g. "api:notes"' }
+                workspaceName: { type: string }
+                prompt: { type: string }
+                conversation: { type: string, description: A conversation key in the workspace, created on first use }
+                continueSession: { type: boolean, description: "Continue the conversation's harness session" }
+                title: { type: string }
+      responses:
+        '201': { description: Queued, content: { application/json: { schema: { type: object, properties: { id: { type: integer } } } } } }
+        '400': { description: Missing workspace or prompt }
+  /runs/{id}:
+    get:
+      summary: One run
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Run' } } } }
+        '404': { description: Not found }
+  /runs/{id}/events:
+    get:
+      summary: 'What happened in a run: prompt, messages, tool calls, requests, answers, errors, end'
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { events: { type: array, items: { type: object, properties: { at: { type: string, format: date-time }, type: { type: string }, data: {} } } } } } } } }
+  /runs/{id}/cancel:
+    post:
+      summary: Stops a queued or running run; it ends interrupted
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: Cancelled }
+        '409': { description: Not queued or running }
+  /workspaces:
+    get:
+      summary: The workspaces
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { workspaces: { type: array, items: { $ref: '#/components/schemas/Workspace' } } } } } } }
+  /workspaces/{id}:
+    get:
+      summary: A workspace with its history.md, NOTES.md and conversations
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      responses:
+        '200': { description: OK }
+        '404': { description: Not found }
+  /requests:
+    get:
+      summary: The agent's questions, newest first
+      parameters:
+        - { name: status, in: query, schema: { type: string, default: open, enum: [open, answered, skipped, expired, cancelled, all] } }
+        - { name: limit, in: query, schema: { type: integer, maximum: 500, default: 50 } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { requests: { type: array, items: { $ref: '#/components/schemas/OwnerRequest' } } } } } } }
+  /requests/{id}/answer:
+    post:
+      summary: Answers a question (the same call the chat makes); null answers skip it
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { answers: { type: [array, 'null'], items: { $ref: '#/components/schemas/Answer' } } } }
+      responses:
+        '200': { description: Answered }
+        '404': { description: Not found }
+        '409': { description: No longer open }
+  /events:
+    get:
+      summary: Live events, as server-sent events
+      description: |
+        `text/event-stream`: `run.queued`, `run.started`, `run.finished` ({ run }), `run.text` ({ runId, delta }),
+        `run.tool` ({ runId, phase, name }), `run.request` ({ request }), `request.answered` ({ requestId, runId,
+        status, answers }). A comment every 25 seconds keeps the connection open. A browser's EventSource, which
+        cannot set headers, passes the token as `?access_token=`.
+      parameters:
+        - { name: access_token, in: query, schema: { type: string } }
+      responses:
+        '200': { description: The stream, content: { text/event-stream: {} } }
+  /config:
+    get:
+      summary: The configuration, secrets masked
+      responses:
+        '200': { description: OK }
+  /skills:
+    get:
+      summary: "The owner's skills (SKILLS_DIR)"
+      responses:
+        '200': { description: OK }
+  /skills/{name}:
+    get:
+      summary: A skill's SKILL.md
+      parameters: [{ $ref: '#/components/parameters/skill' }]
+      responses:
+        '200': { description: OK }
+        '404': { description: Not found }
+    put:
+      summary: Writes a skill's SKILL.md (front matter with a description first)
+      parameters: [{ $ref: '#/components/parameters/skill' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [content], properties: { content: { type: string } } }
+      responses:
+        '200': { description: Saved }
+        '400': { description: No front matter with a description }
+    delete:
+      summary: Removes a skill
+      parameters: [{ $ref: '#/components/parameters/skill' }]
+      responses:
+        '200': { description: Deleted }
+        '404': { description: Not found }
+  /consultations:
+    get:
+      summary: The log of cloud consultations, newest first
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, default: 50 } }
+      responses:
+        '200': { description: OK }
+  /logs:
+    get:
+      summary: "The last lines of the agent's log"
+      parameters:
+        - { name: lines, in: query, schema: { type: integer, maximum: 1000, default: 200 } }
+      responses:
+        '200': { description: OK }
