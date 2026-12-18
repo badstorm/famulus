@@ -13,6 +13,7 @@ import { kbRoutes } from './kb/kb.routes';
 import { skillsRoutes } from './skills/skills.routes';
 import { configRoutes } from './config/config.routes';
 import { consultRoutes } from './consult/consult.routes';
+import { apiRoutes } from '../api/routes';
 import { requireAuth } from './auth/auth.middleware';
 import { loadModuleSources, moduleInstances } from '../core/module-loader';
 import type { BaseModule, NavItem, WebUiContext } from '../types/module';
@@ -192,6 +193,9 @@ export async function createWebUiServer(options: WebUiOptions = {}): Promise<Web
   await app.register(configRoutes, { configPath: options.configPath });
   // Only with the agent in this process: the consult service lives there.
   if (agent) await app.register(consultRoutes);
+
+  // --- The client API (#20), with its own device tokens: only with the agent in this process ---
+  if (agent) await app.register(apiRoutes as any, { prefix: '/api/v1', agent, configPath: options.configPath });
 
   // --- Module routes: webui() behind login, publicRoutes() without ---
   const webuiCtx: WebUiContext = { config: webUiConfig, agent, modules, requireAuth };

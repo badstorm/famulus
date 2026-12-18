@@ -1,7 +1,7 @@
 // Workspaces (one folder per subject) and the conversations in them.
 import * as fs from 'fs';
 import * as path from 'path';
-import { and, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { Db } from '../db/sqlite';
 import { conversations, workspaces } from '../db/schema';
 import type { Conversation, Workspace } from './types';
@@ -92,5 +92,13 @@ export class Conversations {
   async byId(id: number): Promise<Conversation | null> {
     const [row] = await this.db().select().from(conversations).where(eq(conversations.id, id));
     return row ? toConversation(row) : null;
+  }
+
+  /** The conversations of a workspace, most recently active first. */
+  async list(workspace: Workspace | number): Promise<(Conversation & { updatedAt: Date })[]> {
+    const workspaceId = typeof workspace === 'number' ? workspace : workspace.id;
+    const rows = await this.db().select().from(conversations).where(eq(conversations.workspaceId, workspaceId))
+      .orderBy(desc(conversations.updatedAt));
+    return rows.map((r) => ({ ...toConversation(r), updatedAt: r.updatedAt }));
   }
 }

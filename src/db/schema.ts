@@ -109,3 +109,14 @@ export const ownerRequests = sqliteTable('owner_requests', {
   expiresAt: time('expires_at'),
   answeredAt: time('answered_at'),
 }, (t) => [index('idx_owner_requests_status').on(t.status)]);
+
+/** A client's access to the API (#20): one per device, only the token's hash is kept. */
+export const apiTokens = sqliteTable('api_tokens', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  device: text('device').notNull(),
+  /** SHA-256 of the token, hex. */
+  hash: text('hash').notNull().unique(),
+  createdAt: time('created_at').notNull().$defaultFn(now),
+  lastUsedAt: time('last_used_at'),
+  revokedAt: time('revoked_at'),
+});

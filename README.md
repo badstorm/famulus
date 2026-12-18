@@ -40,7 +40,8 @@ To build the core and the modules yourself, see [from source](docs/install.md#fr
 | [Install](docs/install.md) | npm, from source, first start, several agents, systemd |
 | [Malleus](docs/malleus.md) | using it with Malleus or another OpenAI-compatible server |
 | [Projects](docs/projects.md) | your agent as a project, and the `famulus` CLI |
-| [Writing a module](docs/modules.md) | the module contract, hooks, tasks, Web UI |
+| [Client API](docs/api.md) | the HTTP API of the app and the CLI: tokens, runs, questions, live events |
+| [Writing a module](docs/modules.md) | the module contract, hooks, runs, Web UI |
 | [Configuration](docs/configuration.md) | the config sections and the environment variables |
 | [Network](docs/network.md) | every connection the image can open |
 | [Cloud consult](docs/cloud-consult.md) | asking a cloud model how to reason, without sending data |

@@ -136,6 +136,9 @@ export class RunService {
   readonly owner: {
     answer(requestId: number, answers: OwnerAnswer[] | null): Promise<boolean>;
     open(): Promise<OwnerRequest[]>;
+    /** Requests by status, newest first. */
+    list(status?: string, limit?: number): Promise<OwnerRequest[]>;
+    get(requestId: number): Promise<OwnerRequest | null>;
   };
 
   private readonly slots: Slots;
@@ -158,6 +161,8 @@ export class RunService {
     this.owner = {
       answer: (requestId, answers) => this.answer(requestId, answers),
       open: () => this.openRequests(),
+      list: (status, limit) => this.listRequests(status, limit),
+      get: (requestId) => this.getRequest(requestId),
     };
   }
 
@@ -223,6 +228,29 @@ export class RunService {
   async get(id: number): Promise<Run | null> {
     const row = await this.row(id);
     return row ? this.toRun(row) : null;
+  }
+
+  /** Runs, newest first: by status, origin or workspace, `before` an id for the next page. */
+  async list(filter: { status?: string; origin?: string; workspaceId?: number; before?: number; limit?: number } = {}): Promise<Run[]> {
+    await this.start();
+    const where = [
+      filter.status ? eq(runs.status, filter.status) : undefined,
+      filter.origin ? eq(runs.origin, filter.origin) : undefined,
+      filter.workspaceId ? eq(runs.workspaceId, filter.workspaceId) : undefined,
+      filter.before ? lt(runs.id, filter.before) : undefined,
+    ].filter(Boolean) as any[];
+    const limit = Math.min(Math.max(1, filter.limit || 50), 500);
+    const rows = await this.db.select().from(runs).where(where.length ? and(...where) : undefined).orderBy(desc(runs.id)).limit(limit);
+    const out: Run[] = [];
+    for (const row of rows) out.push(await this.toRun(row));
+    return out;
+  }
+
+  /** How many runs are in each status. */
+  async counts(): Promise<Record<string, number>> {
+    await this.start();
+    const rows = await this.db.select({ status: runs.status, n: sql<number>`count(*)` }).from(runs).groupBy(runs.status);
+    return Object.fromEntries(rows.map((r) => [r.status, Number(r.n)]));
   }
 
   /** The events of a run, in order: prompt, message, tool_start, tool_end, request, answer, escalation, error, end. */
@@ -691,6 +719,26 @@ export class RunService {
       logger.info(`Run [${asked.id}]: the owner answered after a restart, run [${id}] continues it`);
     }
     return true;
+  }
+
+  private async listRequests(status = 'open', limit = 50): Promise<OwnerRequest[]> {
+    await this.start();
+    const rows = await this.db.select().from(ownerRequests)
+      .where(status === 'all' ? undefined : eq(ownerRequests.status, status))
+      .orderBy(desc(ownerRequests.id)).limit(Math.min(Math.max(1, limit), 500));
+    const out: OwnerRequest[] = [];
+    for (const req of rows) {
+      const run = await this.row(req.runId);
+      if (run) out.push(await this.toRequestAsync(req, run));
+    }
+    return out;
+  }
+
+  private async getRequest(requestId: number): Promise<OwnerRequest | null> {
+    await this.start();
+    const [req] = await this.db.select().from(ownerRequests).where(eq(ownerRequests.id, requestId));
+    const run = req ? await this.row(req.runId) : undefined;
+    return req && run ? this.toRequestAsync(req, run) : null;
   }
 
   private async openRequests(): Promise<OwnerRequest[]> {
