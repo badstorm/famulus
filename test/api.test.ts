@@ -30,14 +30,23 @@ const { apiRoutes } = require('../dist/api/routes');
 const { maskSecrets } = require('../dist/config/sections');
 const { OwnerPassword } = require('../dist/owner/password');
 
-// The agent: asks the owner when the prompt says so, otherwise answers.
+// The agent: asks the owner when the prompt says so, writes a report when asked, otherwise answers.
+const seenImages: string[] = [];
 const harness = {
   id: 'fake',
   async initialize() {},
   async openSession(opts: any) {
     return {
       id: 's', resumeRef: path.join(opts.cwd, 's.jsonl'),
-      async prompt(text: string) {
+      async prompt(text: string, images?: any[]) {
+        for (const i of images || []) seenImages.push(i.name);
+        if (text.startsWith('make a report')) {
+          fs.mkdirSync(path.join(opts.cwd, 'output'), { recursive: true });
+          fs.writeFileSync(path.join(opts.cwd, 'output', 'report.pdf'), '%PDF-1.4 report');
+          fs.writeFileSync(path.join(opts.cwd, 'NOTES.md'), 'remembered');
+          fs.mkdirSync(path.join(opts.cwd, '.famulus'), { recursive: true });
+          fs.writeFileSync(path.join(opts.cwd, '.famulus', 'session.jsonl'), '{}');
+        }
         if (text === 'ask') {
           const tool = opts.tools.find((t: any) => t.name === 'ask_owner');
           return tool.execute({ questions: [{ id: 'q', question: 'Go on?', options: [{ value: 'y', label: 'Yes' }] }] }, new AbortController().signal);
@@ -185,6 +194,44 @@ test('a follow-up continues a finished run with its origin and files, and cancel
   assert.equal((await call('POST', `/runs/${id}/follow-up`, { prompt: ' ' })).statusCode, 400);
 });
 
+test('files: sent with a request, written by a run, listed, recent, downloaded, never outside the workspace', async () => {
+  const b64 = (t: string) => Buffer.from(t).toString('base64');
+  const res = await call('POST', '/runs', {
+    workspace: 'api:files', prompt: 'make a report',
+    attachments: [{ name: 'photo.png', mimeType: 'image/png', data: b64('png') }, { name: '../../escape.txt', data: b64('x') }],
+  });
+  assert.equal(res.statusCode, 201);
+  const id = res.json().id;
+  await runs.wait(id);
+  const run = (await call('GET', `/runs/${id}`)).json();
+  assert.match(run.files, /^request-\d{8}T\d{6}-[0-9a-f]{4}$/);
+  assert.match(run.prompt, new RegExp(`Files sent with this request \\(in the workspace\\): \`${run.files}/attachments/photo.png\`, \`${run.files}/attachments/escape.txt\``));
+  assert.deepEqual(seenImages, ['photo.png'], 'an image reaches the harness as an image');
+  assert.deepEqual(run.written.map((f: any) => f.path), ['output/report.pdf'], 'only what the run wrote: not the uploads, the memory or hidden files');
+
+  const recent = (await call('GET', '/files/recent?limit=5')).json().files;
+  assert.deepEqual([recent[0].path, recent[0].run.id, recent[0].workspace.key], ['output/report.pdf', id, 'api:files']);
+
+  const ws = run.workspace.id;
+  const root = (await call('GET', `/workspaces/${ws}/files`)).json().entries;
+  assert.deepEqual(root.filter((e: any) => e.type === 'dir').map((e: any) => e.name), ['output', run.files], 'folders first');
+  assert.ok(root.some((e: any) => e.name === 'NOTES.md' && e.type === 'file'));
+  assert.ok(!root.some((e: any) => e.name.startsWith('.')), 'hidden folders are not listed');
+  assert.deepEqual((await call('GET', `/workspaces/${ws}/files?path=${run.files}/attachments`)).json().entries.map((e: any) => e.name), ['escape.txt', 'photo.png']);
+
+  const file = await call('GET', `/workspaces/${ws}/files/output/report.pdf`);
+  assert.equal(file.statusCode, 200);
+  assert.equal(file.headers['content-type'], 'application/pdf');
+  assert.equal(file.body, '%PDF-1.4 report');
+  fs.symlinkSync('/etc/hostname', path.join(run.workspace.path, 'output', 'link'));
+  for (const bad of ['output/link', '..%2F..%2Fconfig.yaml', '.famulus/session.jsonl', 'output', 'nope.txt']) {
+    assert.equal((await call('GET', `/workspaces/${ws}/files/${bad}`)).statusCode, 404, bad);
+  }
+  assert.equal((await call('GET', `/workspaces/${ws}/files?path=..`)).statusCode, 404);
+  assert.equal((await call('POST', '/runs', { workspace: 'api:files', prompt: 'x', attachments: [{ name: 'a' }] })).statusCode, 400);
+  assert.equal((await call('POST', '/runs', { workspace: 'api:files', prompt: 'x', attachments: 'nope' })).statusCode, 400);
+});
+
 test('a question of the agent is listed, streamed live and answered over HTTP', async () => {
   await app.listen({ port: 0, host: '127.0.0.1' });
   const { port } = app.server.address();
@@ -327,6 +374,7 @@ test('a revoked token is refused', async () => {
 test('docs/openapi.yaml lists exactly the routes of the API', () => {
   const spec = yaml.load(fs.readFileSync(path.join(__dirname, '..', 'docs', 'openapi.yaml'), 'utf8'));
   const documented = Object.entries(spec.paths).flatMap(([p, ops]: [string, any]) =>
-    Object.keys(ops).map((m) => `${m.toUpperCase()} /api/v1${p.replace(/\{(\w+)\}/g, ':$1')}`));
+    // A trailing {path} is a wildcard route (a file anywhere in a folder tree).
+    Object.keys(ops).map((m) => `${m.toUpperCase()} /api/v1${p.replace(/\{path\}$/, '*').replace(/\{(\w+)\}/g, ':$1')}`));
   assert.deepEqual([...new Set(routes)].sort(), documented.sort());
 });

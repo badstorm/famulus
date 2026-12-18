@@ -87,6 +87,20 @@ components:
         createdAt: { type: string, format: date-time }
         startedAt: { type: [string, 'null'], format: date-time }
         finishedAt: { type: [string, 'null'], format: date-time }
+    WorkspaceFile:
+      type: object
+      properties:
+        path: { type: string, description: 'Relative to the workspace' }
+        name: { type: string }
+        size: { type: integer }
+        modifiedAt: { type: string, format: date-time }
+    Upload:
+      type: object
+      required: [name, data]
+      properties:
+        name: { type: string }
+        mimeType: { type: string }
+        data: { type: string, description: 'Base64 (a data: prefix is accepted)' }
     OwnerRequest:
       type: object
       properties:
@@ -227,12 +241,16 @@ paths:
                 conversation: { type: string, description: A conversation key in the workspace, created on first use }
                 continueSession: { type: boolean, description: "Continue the conversation's harness session" }
                 title: { type: string }
+                attachments:
+                  type: array
+                  description: 'Files sent with the request, 20 MB at most in all: saved in request-<time>/attachments/ (the run''s folder), named in the prompt; images also reach the harness as images'
+                  items: { $ref: '#/components/schemas/Upload' }
       responses:
         '201': { description: Queued, content: { application/json: { schema: { type: object, properties: { id: { type: integer } } } } } }
-        '400': { description: Missing workspace or prompt }
+        '400': { description: 'Missing workspace or prompt, or attachments that are not valid or too heavy' }
   /runs/{id}:
     get:
-      summary: 'One run, with the runs that continue it (children: follow-ups, answers after a restart)'
+      summary: 'One run, with the runs that continue it (children: follow-ups, answers after a restart) and the files it wrote (written, newest first)'
       parameters: [{ $ref: '#/components/parameters/id' }]
       responses:
         '200':
@@ -247,6 +265,7 @@ paths:
                       children:
                         type: array
                         items: { type: object, properties: { id: { type: integer }, status: { type: string }, createdAt: { type: string, format: date-time } } }
+                  - { type: object, properties: { written: { type: array, items: { $ref: '#/components/schemas/WorkspaceFile' } } } }
         '404': { description: Not found }
   /runs/{id}/follow-up:
     post:
@@ -284,6 +303,57 @@ paths:
       parameters: [{ $ref: '#/components/parameters/id' }]
       responses:
         '200': { description: OK }
+        '404': { description: Not found }
+  /files/recent:
+    get:
+      summary: The files the latest runs wrote, newest first, each with its run and workspace
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, maximum: 200, default: 30 } }
+        - { name: before, in: query, schema: { type: string, format: date-time }, description: 'Only files modified before it: the next page' }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  files:
+                    type: array
+                    items:
+                      allOf:
+                        - { $ref: '#/components/schemas/WorkspaceFile' }
+                        - type: object
+                          properties:
+                            run: { type: object, properties: { id: { type: integer }, title: { type: [string, 'null'] }, origin: { type: string }, status: { type: string } } }
+                            workspace: { type: object, properties: { id: { type: integer }, key: { type: string }, name: { type: string } } }
+  /workspaces/{id}/files:
+    get:
+      summary: 'One folder of a workspace (?path=, the workspace itself when empty); hidden files are left out'
+      parameters:
+        - { $ref: '#/components/parameters/id' }
+        - { name: path, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  path: { type: string }
+                  entries:
+                    type: array
+                    items: { allOf: [{ $ref: '#/components/schemas/WorkspaceFile' }, { type: object, properties: { type: { type: string, enum: [file, dir] } } }] }
+        '404': { description: 'No such workspace, or not a folder in it' }
+  /workspaces/{id}/files/{path}:
+    get:
+      summary: 'One file of a workspace, downloaded. A path that leaves the workspace (also through a symlink) or is hidden answers 404'
+      parameters:
+        - { $ref: '#/components/parameters/id' }
+        - { name: path, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: 'The file', content: { application/octet-stream: { schema: { type: string, format: binary } } } }
         '404': { description: Not found }
   /requests:
     get:

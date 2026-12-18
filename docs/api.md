@@ -30,9 +30,11 @@ curl -s localhost:3000/api/v1/status -H "Authorization: Bearer $TOKEN"
 |---|---|
 | `GET /status` | version, harness and model, modules with their health, runs by status, open questions |
 | `GET /runs`, `GET /runs/<id>`, `GET /runs/<id>/events` | the [runs](modules.md#runs), newest first, and what happened in one; `?view=summary` gives one light row per run (the start of request and answer, open requests, the latest decision, a readable origin), `?origin=` takes several, comma-separated |
-| `POST /runs`, `POST /runs/<id>/cancel` | work for the agent (`{ "workspace": "api:notes", "prompt": "…" }`), and stopping it |
+| `POST /runs`, `POST /runs/<id>/cancel` | work for the agent (`{ "workspace": "api:notes", "prompt": "…" }`), and stopping it. `attachments: [{ name, mimeType, data }]` (base64, 20 MB at most) are saved in `request-<time>/attachments/`, named in the prompt, and images reach the agent as images |
 | `POST /runs/<id>/follow-up` | the owner writes about a finished run (`{ "prompt": "make it more formal" }`): a child run continues it with its context, and its module delivers the new result (an email's reply is asked for approval again); the run's open requests are cancelled. `GET /runs/<id>` lists its `children` |
 | `GET /workspaces`, `GET /workspaces/<id>` | the workspaces; one with its `history.md`, `NOTES.md` and conversations |
+| `GET /runs/<id>` → `written`, `GET /files/recent` | the files a run wrote (modified in its workspace between its creation and its end; not hidden ones, not the workspace's memory); the files the latest runs wrote, newest first |
+| `GET /workspaces/<id>/files?path=`, `GET /workspaces/<id>/files/<path>` | a folder of a workspace; downloading one file. Nothing outside the workspace (also through a symlink), nothing hidden |
 | `GET /requests`, `POST /requests/<id>/answer` | the agent's questions, and answering them like the chat does |
 | `GET /events` | live events (server-sent events) |
 | `GET /model` | the model server and model; with Malleus, whether the model is loaded and what it can do |

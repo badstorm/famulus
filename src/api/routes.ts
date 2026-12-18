@@ -1,5 +1,6 @@
 // The client API (#20): /api/v1 for the app, the CLI and later device nodes. Every route needs a device token except
 // the one that gives tokens out. The routes are listed in docs/openapi.yaml (a test checks it).
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -12,6 +13,8 @@ import { engineOf, fetchModelInfo } from '../ai/malleus';
 import { instanceIdentity } from '../owner/identity';
 import { moduleInstances } from '../core/module-loader';
 import { HISTORY_FILE, NOTES_FILE } from '../runs/memory';
+import { listFolder, MAX_UPLOAD_BYTES, mimeOf, resolveInside, runWrittenFiles, saveUploads, UploadError, uploadsNote } from '../runs/files';
+import type { HarnessAttachment } from '../types/harness';
 import { loadSkillsFromDir, userSkillsDir } from '../utils/skills';
 import { logger } from '../utils/logger';
 import { DeviceTokens, type DeviceToken } from './tokens';
@@ -34,6 +37,11 @@ export interface ApiOptions {
 }
 
 /** The events a client can follow live on GET /events. */
+// Base64 makes the files of a request a third heavier, and the JSON around them needs room too.
+const UPLOAD_BODY_LIMIT = Math.ceil(MAX_UPLOAD_BYTES * 1.4) + 1024 * 1024;
+// The recent files come from this many latest runs.
+const RECENT_FILES_RUNS = 100;
+
 export const API_EVENTS = ['run.queued', 'run.started', 'run.text', 'run.tool', 'run.request', 'run.finished', 'request.answered'];
 
 const VERSION: string = (() => {
@@ -210,11 +218,12 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
     return { runs: await runs().list(filter) };
   });
 
+  // A run with the files it wrote (`written`), newest first.
   app.get('/runs/:id', async (request) => {
     const id = intParam((request.params as any).id, 'id');
     const run = await runs().get(id);
     if (!run) throw notFound('run');
-    return { ...run, children: await runs().children(id) };
+    return { ...run, children: await runs().children(id), written: runWrittenFiles(run.workspace.path, run) };
   });
 
   // The owner writes about a finished run: a child run continues it, and its module delivers the new result.
@@ -238,7 +247,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
     return { events: await runs().events(id) };
   });
 
-  app.post('/runs', async (request: FastifyRequest & { device?: DeviceToken }, reply) => {
+  app.post('/runs', { bodyLimit: UPLOAD_BODY_LIMIT }, async (request: FastifyRequest & { device?: DeviceToken }, reply) => {
     const body: any = request.body || {};
     const key = String(body.workspace || '').trim();
     const prompt = String(body.prompt || '').trim();
@@ -247,9 +256,22 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
     const r = runs();
     const workspace = await r.workspaces.get(key, { name: body.workspaceName ? String(body.workspaceName) : undefined });
     const conversation = body.conversation ? await r.conversations.get(workspace, String(body.conversation)) : undefined;
+    // Files sent with the request: saved in a folder of their own, which becomes the run's folder.
+    let files: string | undefined;
+    let uploaded: { saved: string[]; images: HarnessAttachment[] } = { saved: [], images: [] };
+    if (body.attachments != null && (!Array.isArray(body.attachments) || body.attachments.length)) {
+      files = `request-${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '')}-${crypto.randomBytes(2).toString('hex')}`;
+      try {
+        uploaded = saveUploads(workspace.path, path.join(files, 'attachments'), body.attachments);
+      } catch (exc) {
+        if (exc instanceof UploadError) throw bad(exc.message);
+        throw exc;
+      }
+    }
     const id = await r.request({
-      workspace, conversation, prompt, origin: 'api', ref: `device:${request.device?.id ?? ''}`,
-      requester: `device:${request.device?.id ?? ''}`, principal: 'owner',
+      workspace, conversation, prompt: prompt + uploadsNote(uploaded.saved), origin: 'api', ref: `device:${request.device?.id ?? ''}`,
+      requester: `device:${request.device?.id ?? ''}`, principal: 'owner', files,
+      attachments: uploaded.images.length ? uploaded.images : undefined,
       continueSession: body.continueSession === true, title: body.title ? String(body.title) : undefined,
     });
     return reply.code(201).send({ id });
@@ -275,6 +297,57 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
       notes: readText(path.join(workspace.path, NOTES_FILE)),
       conversations: await r.conversations.list(workspace),
     };
+  });
+
+  // --- files ---
+
+  // The files the latest runs wrote, newest first, each with its run and workspace.
+  app.get('/files/recent', async (request) => {
+    const q: any = request.query || {};
+    const limit = Math.min(Math.max(1, q.limit ? intParam(q.limit, 'limit') : 30), 200);
+    const before = q.before ? new Date(String(q.before)).getTime() : Infinity;
+    if (Number.isNaN(before)) throw bad('before is a date');
+    const files: any[] = [];
+    for (const run of await runs().list({ limit: RECENT_FILES_RUNS })) {
+      for (const f of runWrittenFiles(run.workspace.path, run)) {
+        if (f.modifiedAt.getTime() >= before) continue;
+        files.push({
+          ...f,
+          run: { id: run.id, title: run.title, origin: run.origin, status: run.status },
+          workspace: { id: run.workspace.id, key: run.workspace.key, name: run.workspace.name },
+        });
+      }
+    }
+    files.sort((a, b) => b.modifiedAt.getTime() - a.modifiedAt.getTime());
+    return { files: files.slice(0, limit) };
+  });
+
+  const workspaceOf = async (request: FastifyRequest) => {
+    const workspace = await runs().workspaces.byId(intParam((request.params as any).id, 'id'));
+    if (!workspace) throw notFound('workspace');
+    return workspace;
+  };
+
+  // One folder of a workspace (?path=, the workspace itself when empty).
+  app.get('/workspaces/:id/files', async (request) => {
+    const workspace = await workspaceOf(request);
+    const rel = String((request.query as any)?.path || '');
+    const entries = listFolder(workspace.path, rel);
+    if (!entries) throw notFound('folder');
+    return { path: rel, entries };
+  });
+
+  // One file of a workspace, downloaded. Nothing outside the workspace, nothing hidden.
+  app.get('/workspaces/:id/files/*', async (request, reply) => {
+    const workspace = await workspaceOf(request);
+    const rel = String((request.params as any)['*'] || '');
+    const file = resolveInside(workspace.path, rel);
+    if (!file || !fs.statSync(file).isFile()) throw notFound('file');
+    const name = path.basename(file);
+    reply.header('content-type', mimeOf(name));
+    reply.header('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`);
+    reply.header('x-content-type-options', 'nosniff');
+    return reply.send(fs.createReadStream(file));
   });
 
   // --- the agent's questions ---
