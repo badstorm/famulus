@@ -254,7 +254,9 @@ test('nobody to ask, or no answer in time: the agent goes on with its own judgem
 
 test('after a restart a question stays open; its answer queues a run that resumes the session', async () => {
   const db = await openDb();
-  const before = service(db, async (_text, s) => s.tool('ask_owner').execute({ questions: [{ id: 'q', question: 'Send it?' }] }, s.signal));
+  // The process that dies: its run waits for ever (no timers left behind).
+  const before = service(db, async (_text, s) => s.tool('ask_owner').execute({ questions: [{ id: 'q', question: 'Send it?' }] }, s.signal),
+    { askTimeoutMinutes: 0, idleTimeoutMinutes: 0 });
   const asked = once(before.events, 'run.request');
   const first = await before.runs.request({ workspace: 'w', prompt: 'prepare the offer', origin: 'mail', ref: 'uid-1' });
   const { request } = await asked;

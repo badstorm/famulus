@@ -70,7 +70,6 @@ class IdleTimer {
     if (!this.ms || this.paused) return;
     clearTimeout(this.timer);
     this.timer = setTimeout(this.onIdle, this.ms);
-    this.timer.unref?.();
   }
 
   pause(): void {
@@ -517,10 +516,7 @@ export class RunService {
     try {
       outcome = await new Promise((resolve) => {
         this.asks.set(req.id, resolve);
-        if (timeoutMs) {
-          timer = setTimeout(() => resolve('expired'), timeoutMs);
-          timer.unref?.();
-        }
+        if (timeoutMs) timer = setTimeout(() => resolve('expired'), timeoutMs);
         const aborted = () => resolve('aborted');
         if (signal?.aborted || live.abort.signal.aborted) return aborted();
         signal?.addEventListener('abort', aborted, { once: true });
