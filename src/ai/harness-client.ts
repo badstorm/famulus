@@ -5,18 +5,28 @@ import { BaseAiClient, AiOptions, AiResponse } from '../types/ai';
 import { AgentHarness, HarnessModel } from '../types/harness';
 import { agentDataDir, dataDir } from '../utils/data-path';
 import { logger } from '../utils/logger';
+import type { RunService } from '../runs/service';
 
 export const NO_HARNESS = 'No agent harness installed: add one to the project (famulus add @duckpage/famulus-pi)';
 
 export class HarnessAiClient extends BaseAiClient {
   private ready: Promise<void> | null = null;
 
-  /** `harness` is resolved lazily: modules set up after the client is created. */
-  constructor(config: any, private readonly harness: () => AgentHarness | null, systemPrompt?: string) {
+  /**
+   * `harness` is resolved lazily: modules set up after the client is created. With `runs` (the agent's run service)
+   * every prompt is a recorded run; without it, a session of its own.
+   */
+  constructor(
+    config: any,
+    private readonly harness: () => AgentHarness | null,
+    systemPrompt?: string,
+    private readonly runs?: () => RunService | null,
+  ) {
     super(config, systemPrompt);
   }
 
-  private async loaded(): Promise<AgentHarness> {
+  /** The harness, initialized once. */
+  async loaded(): Promise<AgentHarness> {
     const harness = this.harness();
     if (!harness) throw new Error(NO_HARNESS);
     this.ready = this.ready || harness.initialize({
@@ -33,12 +43,28 @@ export class HarnessAiClient extends BaseAiClient {
   }
 
   async analyze(prompt: string, options: AiOptions = {}): Promise<AiResponse> {
-    const harness = await this.loaded();
-    const cwd = options.cwd || `${agentDataDir()}/output`;
+    const cwd = path.resolve(options.cwd || `${agentDataDir()}/output`);
     fs.mkdirSync(cwd, { recursive: true });
-    logger.info(`Calling the agent (${harness.id})`);
     logger.debug(`Prompt length: ${prompt.length} characters`);
+    const runs = this.runs?.();
+    const content = runs ? await this.viaRun(runs, prompt, cwd, options) : await this.direct(prompt, cwd);
+    if (options.saveTranscript !== false) this.saveTranscript(prompt, content, options.transcriptDir);
+    logger.info('AI analysis completed');
+    return { content, jsonData: this.extractJson(content) || null };
+  }
 
+  // A run in the workspace of the directory: queued like any other, so it waits for a free model and is recorded.
+  private async viaRun(runs: RunService, prompt: string, cwd: string, options: AiOptions): Promise<string> {
+    const workspace = await runs.workspaces.get(`dir:${cwd}`, { name: path.basename(cwd), path: cwd });
+    const id = await runs.request({ workspace, prompt, origin: options.origin || 'analyze', ref: options.ref });
+    const run = await runs.wait(id);
+    if (run.status !== 'done') throw new Error(run.error || `run ${id} ended ${run.status}`);
+    return run.answer;
+  }
+
+  private async direct(prompt: string, cwd: string): Promise<string> {
+    const harness = await this.loaded();
+    logger.info(`Calling the agent (${harness.id})`);
     const session = await harness.openSession({ cwd });
     let content: string;
     try {
@@ -49,9 +75,7 @@ export class HarnessAiClient extends BaseAiClient {
     if (!content) {
       throw new Error(`The agent (${harness.id}) returned an empty answer and no error: check the model server, the model and its key`);
     }
-    if (options.saveTranscript !== false) this.saveTranscript(prompt, content, options.transcriptDir);
-    logger.info('AI analysis completed');
-    return { content, jsonData: this.extractJson(content) || null };
+    return content;
   }
 
   private saveTranscript(prompt: string, content: string, dir?: string): void {

@@ -44,6 +44,13 @@ log:
 processing:
   poll_interval_seconds: 300
 
+# Runs: the work modules request, executed by the core through the agent harness, one folder per subject.
+runs:
+  max_parallel: 1              # one local model serves one run at a time; raise it for a cloud model or more servers
+  idle_timeout_minutes: 90     # a run with no event for this long is stopped (0 = never)
+  ask_timeout_minutes: 60      # how long a question waits for the owner before the agent goes on (0 = no limit)
+# workspaces_dir: /data/workspaces
+
 webui:
   enabled: true
   port: 3000

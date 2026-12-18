@@ -20,6 +20,9 @@ export interface AiOptions {
   cwd?: string;
   transcriptDir?: string;
   saveTranscript?: boolean;
+  /** The run's origin (default 'analyze') and the caller's reference, as in ctx.runs.request(). */
+  origin?: string;
+  ref?: string;
 }
 
 // === Funzioni libere per i task (equivalenti Python di ai/base.py + ai/prompts.py) ===

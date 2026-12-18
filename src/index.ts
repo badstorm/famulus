@@ -279,6 +279,14 @@ export { dataDir, agentDataDir } from './utils/data-path';
 export { RetryableTaskError } from './utils/retryable-error';
 export { PiWebProjectClient, PiWebSessionTimeoutError, loadPiWebProjectConfig } from './modules/piweb-project-client';
 export type { PiWebProjectClientConfig, PiWebImageAttachment, ConverseOptions } from './modules/piweb-project-client';
+export { RunService, Slots, normalizeQuestions } from './runs/service';
+export type { RunServiceOptions } from './runs/service';
+export { Workspaces, Conversations, slugify } from './runs/workspaces';
+export { parseRunsConfig, formatAnswers, FINISHED_STATUSES } from './runs/types';
+export type {
+  Run, RunStatus, RunRequest, RunFinishedHandler, RunsConfig, Workspace, Conversation, OwnerRequest, OwnerRequestStatus,
+  OwnerQuestion, OwnerQuestionOption, OwnerAnswer,
+} from './runs/types';
 export { OWNER_QUESTIONS } from './questions';
 export { ACTIVITY_REGISTRY, KIND_LLM, STATUS_DONE, STATUS_ERROR } from './activity';
 export type { SessionAsk, SessionAnswer, SessionQuestion, SessionQuestionOption, SessionAskHandler } from './questions';
