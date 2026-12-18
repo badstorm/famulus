@@ -154,8 +154,24 @@ export class FamulusAgent {
     '- Do not search or browse the web unless the request or a skill asks for it.',
   ].join('\n');
 
+  /** Who the agent is and for whom it works, from the `identity` section. */
+  static identityPrompt(identity: any): string {
+    const name = String(identity?.name || '').trim() || 'Famulus';
+    const owner = String(identity?.owner || '').trim();
+    const email = String(identity?.owner_email || '').trim();
+    const forWhom = owner ? `the assistant of ${owner}${email ? ` (${email})` : ''}` : 'an assistant working for its owner';
+    return [
+      '## Who you are',
+      `- You are ${name}, ${forWhom}.`,
+      `- When you write to someone (an email, a message), you write as ${name}${owner ? ` on behalf of ${owner}` : ''} and sign as ${name}. `
+        + 'Never write or sign as the person you are answering, and do not make up names, roles or contact details.',
+    ].join('\n');
+  }
+
   private buildSystemPrompt(): string {
-    const parts = [this.config.ai.defaultSystemPrompt.trim(), FamulusAgent.WORK_RULES];
+    const parts = [
+      this.config.ai.defaultSystemPrompt.trim(), FamulusAgent.identityPrompt(this.config.extra?.identity), FamulusAgent.WORK_RULES,
+    ];
     if (this.modules.size) {
       parts.push(`## Active modules\n${Array.from(this.modules.values()).map((m) => `- ${m.name}: ${m.description}`).join('\n')}`);
     }

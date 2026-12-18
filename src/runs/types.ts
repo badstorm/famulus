@@ -45,6 +45,16 @@ export interface RunRequest {
   files?: string;
   /** false: no history.md line, no memory instructions, no conversation context (default true). */
   memory?: boolean;
+  /** Who asked for the work: `owner`, `email:<address>`, `device:<id>`... (default: none recorded). */
+  requester?: string;
+  /** On whose behalf the agent works (default `owner`, the one principal of a personal instance). */
+  principal?: string;
+  /**
+   * The file, relative to the workspace, where the agent writes its real answer (an email's reply): when the run ends
+   * its text becomes the run's answer, for history.md, the summary and the module. The agent's last words stay in
+   * the run's events.
+   */
+  answerFile?: string;
 }
 
 export interface Run {
@@ -57,6 +67,8 @@ export interface Run {
   prompt: string;
   title: string | null;
   files: string | null;
+  requester: string | null;
+  principal: string;
   /** The agent's final answer ('' until done). */
   answer: string;
   error: string | null;
@@ -89,7 +101,10 @@ export type OwnerRequestStatus = 'open' | 'answered' | 'skipped' | 'expired' | '
 /** A question the agent asks the owner during a run. */
 export interface OwnerRequest {
   id: number;
-  kind: 'question';
+  /** question: the agent asks (ask_owner); approval: a module asks before acting (ctx.owner.approve). */
+  kind: 'question' | 'approval';
+  /** An approval's key in its run. */
+  key: string | null;
   status: OwnerRequestStatus;
   /** The agent's words before the questions: context for the owner. */
   message: string;
@@ -109,6 +124,29 @@ export interface OwnerAnswer {
   text?: string;
 }
 
+/** What a module asks the owner to approve before acting. */
+export interface ApprovalRequest {
+  /** Names the approval in its run: asking again with the same key (after a restart) finds the same request. */
+  key: string;
+  /** What the agent is about to do, in one line: "Send the reply to rossi@example.com". */
+  action: string;
+  /** What the owner needs to see to decide: the text to send, the file to delete. */
+  detail?: string;
+}
+
+export interface ApprovalDecision {
+  approved: boolean;
+  /** answered, skipped (counts as rejected), expired (rejected after runs.approval_timeout_minutes), cancelled. */
+  status: OwnerRequestStatus;
+  /** The owner's note, if any. */
+  note?: string;
+  requestId: number;
+}
+
+/** The two options of an approval, as a question every client already answers. */
+export const APPROVE = 'approve';
+export const REJECT = 'reject';
+
 /** The `runs:` section and `workspaces_dir`. */
 export interface RunsConfig {
   maxParallel: number;
@@ -116,6 +154,8 @@ export interface RunsConfig {
   idleTimeoutMinutes: number;
   /** How long a question waits for the owner; 0 = no limit. */
   askTimeoutMinutes: number;
+  /** Minutes an approval waits before it counts as rejected (0 = it waits until answered). */
+  approvalTimeoutMinutes: number;
   /** search_history looks in every workspace, not only the run's. */
   searchAllWorkspaces: boolean;
   /** Keep a summary per conversation, written by the local model after each run. */
@@ -129,6 +169,7 @@ export function parseRunsConfig(raw: any, workspacesDir?: string): RunsConfig {
     maxParallel: Math.max(1, Math.floor(num(raw?.max_parallel, 1))),
     idleTimeoutMinutes: num(raw?.idle_timeout_minutes, 90),
     askTimeoutMinutes: num(raw?.ask_timeout_minutes, 60),
+    approvalTimeoutMinutes: num(raw?.approval_timeout_minutes, 0),
     searchAllWorkspaces: raw?.search_all_workspaces === true,
     summaries: raw?.conversation_summaries !== false,
     workspacesDir: path.resolve(String(workspacesDir || '').trim() || path.join(dataDir(), 'workspaces')),

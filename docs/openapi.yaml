@@ -51,6 +51,8 @@ components:
         prompt: { type: string }
         title: { type: [string, 'null'] }
         files: { type: [string, 'null'] }
+        requester: { type: [string, 'null'], description: 'Who asked: owner, email:<address>, device:<id>...' }
+        principal: { type: string, description: 'On whose behalf the agent works: owner on a personal instance' }
         answer: { type: string }
         error: { type: [string, 'null'] }
         parentRunId: { type: [integer, 'null'] }
@@ -61,7 +63,8 @@ components:
       type: object
       properties:
         id: { type: integer }
-        kind: { type: string, enum: [question] }
+        kind: { type: string, enum: [question, approval], description: 'An approval is one question, decision, with the options approve and reject' }
+        key: { type: [string, 'null'], description: "An approval's key in its run" }
         status: { type: string, enum: [open, answered, skipped, expired, cancelled] }
         message: { type: string }
         questions:
@@ -158,7 +161,7 @@ paths:
         '404': { description: Unknown or already revoked }
   /status:
     get:
-      summary: Version, harness and model, modules with their health, runs by status, open requests, cloud consult
+      summary: 'The instance (id: its public key; name and owner), version, harness and model, modules with their health, runs by status, open requests, cloud consult'
       responses:
         '200': { description: OK }
   /model:

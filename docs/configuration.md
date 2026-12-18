@@ -8,9 +8,10 @@ documents every key of the core). The CLI and the [client API](api.md) edit it o
 | section | what it sets |
 |---|---|
 | `ai` | the agent harness (`provider`, when there are several), the model server and the model (`openai_base_url`, `openai_provider_id`, `openai_model_id`, and optionally `openai_context_window`, `openai_supports_images`, `openai_max_tokens`, `openai_reasoning`, ...), the system prompt, the language; `ai.cloud` for [cloud consult](cloud-consult.md) |
+| `identity` | who the agent is and for whom it works: `name` (default Famulus), `owner`, `owner_email`. The agent writes and signs as `name`, on the owner's behalf, never as the person it answers. |
 | the harness's id (`pi`) | the harness's own settings, e.g. the timeouts of [`@duckpage/famulus-pi`](https://github.com/duckpage/famulus-pi/blob/main/docs/usage.md#settings) |
 | `processing` | the poll interval of the agent loop (`POLL_INTERVAL_SECONDS`) |
-| `runs` | [runs](modules.md#runs): `max_parallel` (1), `idle_timeout_minutes` (90, 0 = never), `ask_timeout_minutes` (60, 0 = no limit); [memory](modules.md#memory): `conversation_summaries` (true), `search_all_workspaces` (false) |
+| `runs` | [runs](modules.md#runs): `max_parallel` (1), `idle_timeout_minutes` (90, 0 = never), `ask_timeout_minutes` (60, 0 = no limit), `approval_timeout_minutes` (0: an [approval](modules.md#approvals) waits until answered); [memory](modules.md#memory): `conversation_summaries` (true), `search_all_workspaces` (false) |
 | `workspaces_dir` | where the workspaces' folders go (default `/data/workspaces`) |
 | `log` | the log level |
 | any other | a module's section (`mail`, `chat`, ...): see the module's documentation |

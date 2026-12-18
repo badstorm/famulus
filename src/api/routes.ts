@@ -9,6 +9,7 @@ import { logBuffer } from '../utils/log-buffer';
 import { configSections, keepSecrets, maskSecrets, readConfigFile, validateSection, writeConfigSection } from '../config/sections';
 import { scheduleRestart } from '../server/restart';
 import { engineOf, fetchModelInfo } from '../ai/malleus';
+import { instanceIdentity } from '../owner/identity';
 import { HISTORY_FILE, NOTES_FILE } from '../runs/memory';
 import { loadSkillsFromDir, userSkillsDir } from '../utils/skills';
 import { logger } from '../utils/logger';
@@ -150,8 +151,10 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
   app.get('/status', async () => {
     const modules = Array.from(agent.modules.values()).map((m: any) => ({ name: m.name, description: m.description, health: healthOf(m) }));
     const r = agent.runs;
+    const identity = agent.config?.extra?.identity || {};
     return {
       version: VERSION,
+      instance: { id: instanceIdentity().id, name: identity.name || 'Famulus', owner: identity.owner || null },
       harness: agent.harness?.id || null,
       model: agent.config?.ai?.modelName || null,
       modules,
@@ -218,6 +221,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
     const conversation = body.conversation ? await r.conversations.get(workspace, String(body.conversation)) : undefined;
     const id = await r.request({
       workspace, conversation, prompt, origin: 'api', ref: `device:${request.device?.id ?? ''}`,
+      requester: `device:${request.device?.id ?? ''}`, principal: 'owner',
       continueSession: body.continueSession === true, title: body.title ? String(body.title) : undefined,
     });
     return reply.code(201).send({ id });

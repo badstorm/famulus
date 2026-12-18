@@ -104,7 +104,7 @@ ctx.runs.onFinished('mail', async (run) => {
 |---|---|
 | `workspaces.get(key, { name, path })` | the workspace of `key`, created with its folder on first use; `path` puts it outside `workspaces_dir` |
 | `conversations.get(workspace, key, { title })`, `find(workspace, keys)` | runs that follow each other (an email thread, a chat): no two runs of a conversation run at once |
-| `runs.request({ workspace, conversation, prompt, attachments, origin, ref, continueSession, title, files, memory })` | queues a run and returns its id; `continueSession` continues the conversation's harness session (a chat), otherwise each run is a new session (an email); `title` (what arrived, in a few words) and `files` (its folder in the workspace) go in the [memory](#memory); `memory: false` leaves it out |
+| `runs.request({ workspace, conversation, prompt, attachments, origin, ref, continueSession, title, files, memory, requester, principal, answerFile })` | queues a run and returns its id; `continueSession` continues the conversation's harness session (a chat), otherwise each run is a new session (an email); `title` (what arrived, in a few words) and `files` (its folder in the workspace) go in the [memory](#memory); `memory: false` leaves it out; `requester` is who asked (`owner`, `email:<address>`), `principal` on whose behalf (default `owner`); `answerFile` is the file where the agent writes its real answer (an email's reply): its text becomes the run's answer |
 | `runs.wait(id)` | the run once finished |
 | `runs.onFinished(origin, handler)` | every finished run of `origin`, also the ones that finished or were interrupted while the module was not listening (a restart); at least once, so a crash during the handler delivers the run again |
 | `runs.cancel(id)`, `runs.get(id)`, `runs.events(id)` | stop a run; read it and its events |
@@ -154,6 +154,27 @@ const open = await ctx.owner.open();   // still unanswered, e.g. to show them ag
 With no listener the tool tells the agent that nobody can answer. A question unanswered after
 `runs.ask_timeout_minutes` lets the agent go on with its own judgement. After a restart the question stays open; its
 answer queues a new run that continues the interrupted harness session.
+
+### Approvals
+
+A module asks the owner before an action it cannot take back (sending an email, deleting, paying):
+
+```ts
+const decision = await ctx.owner.approve(run.id, {
+  key: 'reply',                                   // names it in the run
+  action: `Send the reply to ${email.fromAddr}`,  // one line
+  detail: replyText,                              // what the owner needs to see
+});
+if (decision.approved) await send(); else note(decision.status, decision.note);
+```
+
+An approval is an owner request of kind `approval`: one question (`decision`) with the options `approve` and
+`reject`, on the same events as the agent's questions, so the chat, `famulus requests answer` and the app answer it
+with no changes. It waits until answered, or `runs.approval_timeout_minutes`. Skipped, expired and rejected are all
+*not approved*. Asking again with the same key in the same run finds the same request, open or decided: after a
+restart the finished run is delivered again, and the module's call finds the decision taken meanwhile. Every
+decision is in the run's events (`approval`) and in the log. `onFinished` handlers run independently of each other,
+so one waiting for an approval does not hold back the others.
 
 ## An agent harness
 

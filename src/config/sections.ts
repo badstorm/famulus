@@ -72,6 +72,20 @@ export const CORE_SECTIONS: ModuleConfigSection[] = [
     },
   },
   {
+    section: 'identity',
+    title: 'Identity',
+    description: 'Who the agent is and for whom it works: it writes and signs as itself, on the owner\'s behalf.',
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        name: str("The agent's name", { default: 'Famulus', examples: ['Anubi'] }),
+        owner: str("The owner's name", { examples: ['Marco Rossi'] }),
+        owner_email: str("The owner's email"),
+      },
+    },
+  },
+  {
     section: 'log',
     title: 'Log',
     schema: {
@@ -102,6 +116,7 @@ export const CORE_SECTIONS: ModuleConfigSection[] = [
         max_parallel: int('Runs at once', { minimum: 1, default: 1, description: 'One local model serves one run at a time' }),
         idle_timeout_minutes: int('Idle timeout (minutes)', { default: 90, description: 'A run with no event for this long is stopped; 0 = never' }),
         ask_timeout_minutes: int('Question timeout (minutes)', { default: 60, description: 'How long a question waits for the owner; 0 = no limit' }),
+        approval_timeout_minutes: int('Approval timeout (minutes)', { default: 0, description: 'An approval unanswered for this long counts as rejected; 0 = it waits' }),
         conversation_summaries: bool('Conversation summaries', { default: true }),
         search_all_workspaces: bool('Search every workspace', { default: false }),
       },

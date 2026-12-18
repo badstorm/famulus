@@ -118,7 +118,7 @@ test('the config gives the harness the model details and its own section', () =>
 test("the system prompt is the owner's, then the core's work rules and the active modules", () => {
   const agent = new FamulusAgent(config);
   const prompt: string = (agent as any).buildSystemPrompt();
-  assert.match(prompt, /^You help\.\n\n## How you work\n/);
+  assert.match(prompt, /^You help\.\n\n## Who you are\n- You are Famulus, [^\n]+\n[^\n]+\n\n## How you work\n/);
   assert.match(prompt, /Do not install packages/);
   assert.doesNotMatch(prompt, /npx install/);
   assert.match(prompt, /## Active modules\n- database: /);

@@ -58,6 +58,7 @@ let token = '';
 function cli(args: string[], opts: { env?: Record<string, string>; input?: string } = {}): Promise<{ code: number; out: string; err: string }> {
   return new Promise((resolve) => {
     const child = execFile(process.execPath, [CLI, ...args], {
+      timeout: 30_000,
       env: { ...process.env, FAMULUS_URL: url, FAMULUS_TOKEN: token, XDG_CONFIG_HOME: path.join(root, 'xdg'), LOG_LEVEL: 'error', ...opts.env },
     }, (error: any, stdout, stderr) => resolve({ code: error ? error.code ?? 1 : 0, out: String(stdout), err: String(stderr) }));
     child.stdin!.end(opts.input ?? '');
@@ -127,7 +128,8 @@ test('a run sent and followed to its answer; a question answered from the CLI', 
     open = (await cli(['requests'])).out;
     if (!/Which size/.test(open)) await new Promise((r) => setTimeout(r, 50));
   }
-  const id = open.match(/^(\d+)\s+open/m)![1];
+  const id = open.match(/^(\d+)\s+question\s+open/m)?.[1];
+  assert.ok(id, open);
   const answered = await cli(['requests', 'answer', id, '--answers', '[{"id":"size","values":["l"]}]']);
   assert.equal(answered.code, 0, answered.err);
   const result = await asked;
