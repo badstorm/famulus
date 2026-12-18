@@ -123,6 +123,12 @@ export const CORE_SECTIONS: ModuleConfigSection[] = [
     },
   },
   {
+    section: 'workspaces_dir',
+    title: 'Workspaces folder',
+    description: 'Where the workspaces folders go (default /data/workspaces). Restart after a change.',
+    schema: str('Folder', { examples: ['/data/workspaces'] }),
+  },
+  {
     section: 'modules',
     title: 'Extra modules',
     description: "Package names or paths, besides the ones in the project's package.json. Restart after a change.",

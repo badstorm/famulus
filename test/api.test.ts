@@ -329,7 +329,7 @@ test('config read with secrets masked, written by section against its schema, th
   assert.deepEqual(maskSecrets({ bot_token: '', nested: [{ secret: 'x' }] }), { bot_token: '', nested: [{ secret: '***' }] });
 
   const schema = (await call('GET', '/config/schema')).json().sections;
-  assert.deepEqual(schema.map((s: any) => s.section), ['ai', 'identity', 'log', 'processing', 'runs', 'modules', 'mail', 'notes']);
+  assert.deepEqual(schema.map((s: any) => s.section), ['ai', 'identity', 'log', 'processing', 'runs', 'workspaces_dir', 'modules', 'mail', 'notes']);
   assert.equal(schema.find((s: any) => s.section === 'mail').module, 'mail');
 
   const bad = await call('PUT', '/config/mail', { value: { host: '', port: 'x', user: 'me' } });
@@ -351,6 +351,11 @@ test('config read with secrets masked, written by section against its schema, th
   assert.deepEqual(yaml.load(fs.readFileSync(configPath, 'utf8')).modules, ['@duckpage/famulus-email']);
   assert.equal((await call('PUT', '/config/modules', { value: null })).statusCode, 200);
   assert.equal('modules' in yaml.load(fs.readFileSync(configPath, 'utf8')), false);
+  assert.equal((await call('PUT', '/config/workspaces_dir', { value: 42 })).statusCode, 400);
+  assert.equal((await call('PUT', '/config/workspaces_dir', { value: '/srv/workspaces' })).statusCode, 200);
+  assert.equal(yaml.load(fs.readFileSync(configPath, 'utf8')).workspaces_dir, '/srv/workspaces');
+  assert.equal((await call('PUT', '/config/workspaces_dir', { value: null })).statusCode, 200);
+  assert.equal('workspaces_dir' in yaml.load(fs.readFileSync(configPath, 'utf8')), false);
 
   assert.deepEqual((await call('POST', '/restart')).json(), { restarting: true });
   assert.equal(restarts.length, 1);
@@ -424,6 +429,28 @@ test('notifications: saved, listed with unread, read, read-all, and sent by the 
   await runs.wait(id);
   const ofRun = (await call('GET', `/notifications?run_id=${id}`)).json().notifications;
   assert.deepEqual(ofRun.map((n: any) => [n.text, n.source, n.runId]), [['Halfway through', 'agent', id]]);
+});
+
+test('the owner password changes with the current one; tokens accept the new password', async () => {
+  assert.equal((await call('PUT', '/owner/password', { current_password: 'wrong', new_password: 'another long password' })).statusCode, 401);
+  assert.equal((await call('PUT', '/owner/password', { current_password: 'a long owner password', new_password: 'short' })).statusCode, 400);
+  assert.deepEqual((await call('PUT', '/owner/password', { current_password: 'a long owner password', new_password: 'another long password' })).json(), { changed: true });
+  assert.equal((await call('POST', '/auth/token', { password: 'a long owner password', device: 'phone' }, '')).statusCode, 401);
+  assert.equal((await call('POST', '/auth/token', { password: 'another long password', device: 'phone' }, '')).statusCode, 201);
+});
+
+test('the full-text search returns finished runs matching the query as summaries', async () => {
+  const created = await call('POST', '/runs', { workspace: 'api:search', prompt: 'find the zebra report' });
+  await runs.wait(created.json().id);
+  assert.equal((await call('GET', '/runs/search')).statusCode, 400);
+  const res = await call('GET', '/runs/search?q=zebra');
+  assert.equal(res.statusCode, 200);
+  const found = res.json().runs;
+  assert.equal(found.length, 1);
+  assert.equal(found[0].id, created.json().id);
+  assert.equal(found[0].originLabel, 'App');
+  assert.match(found[0].request, /zebra report/);
+  assert.deepEqual((await call('GET', '/runs/search?q=nothingmatches')).json().runs, []);
 });
 
 test('docs/openapi.yaml lists exactly the routes of the API', () => {
