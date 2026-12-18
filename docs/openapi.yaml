@@ -232,11 +232,34 @@ paths:
         '400': { description: Missing workspace or prompt }
   /runs/{id}:
     get:
-      summary: One run
+      summary: 'One run, with the runs that continue it (children: follow-ups, answers after a restart)'
       parameters: [{ $ref: '#/components/parameters/id' }]
       responses:
-        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/Run' } } } }
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - { $ref: '#/components/schemas/Run' }
+                  - type: object
+                    properties:
+                      children:
+                        type: array
+                        items: { type: object, properties: { id: { type: integer }, status: { type: string }, createdAt: { type: string, format: date-time } } }
         '404': { description: Not found }
+  /runs/{id}/follow-up:
+    post:
+      summary: "The owner follows up on a finished run: a child run continues it (same workspace, conversation, harness session, origin and files), and its module delivers the new result. The run's open requests are cancelled."
+      parameters: [{ $ref: '#/components/parameters/id' }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [prompt], properties: { prompt: { type: string } } } } }
+      responses:
+        '201': { description: 'The child run, queued', content: { application/json: { schema: { type: object, properties: { id: { type: integer } } } } } }
+        '400': { description: Missing prompt }
+        '404': { description: Not found }
+        '409': { description: 'The run has not finished yet' }
   /runs/{id}/events:
     get:
       summary: 'What happened in a run: prompt, messages, tool calls, requests, answers, errors, end'

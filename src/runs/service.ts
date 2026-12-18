@@ -28,6 +28,13 @@ export interface RunFilter {
 }
 
 type RunRow = typeof runs.$inferSelect;
+
+/** A follow-up on a run that has not finished: it waits for it. */
+export class RunBusyError extends Error {
+  constructor(readonly runId: number, readonly status: string) {
+    super(`run ${runId} is ${status}: follow up once it has finished`);
+  }
+}
 type RequestRow = typeof ownerRequests.$inferSelect;
 
 const NOBODY_TO_ASK = 'Nobody can answer questions now. Go on with your best judgement and say what you assumed.';
@@ -363,6 +370,46 @@ export class RunService {
     if (!affected(res)) return false;
     await this.afterFinish(id);
     return true;
+  }
+
+  /**
+   * The owner follows up on a finished run ("make it more formal"): a child run continues it, in the same workspace and
+   * conversation, resuming its harness session, with its origin, ref, files and answer file, so the module that owns it
+   * delivers the result the same way (an email's reply is asked for approval again). The parent's open requests are
+   * cancelled: the new version replaces the one waiting. Null when there is no such run.
+   */
+  async followUp(id: number, request: { prompt: string; requester?: string | null }): Promise<number | null> {
+    await this.start();
+    const prompt = String(request.prompt || '').trim();
+    if (!prompt) throw new Error('a follow-up needs a prompt');
+    const parent = await this.row(id);
+    if (!parent) return null;
+    if (!FINISHED_STATUSES.includes(parent.status as RunStatus)) throw new RunBusyError(id, parent.status);
+    const open = await this.db.select().from(ownerRequests).where(and(eq(ownerRequests.runId, id), eq(ownerRequests.status, 'open')));
+    for (const req of open) {
+      const res = await this.db.update(ownerRequests).set({ status: 'cancelled' })
+        .where(and(eq(ownerRequests.id, req.id), eq(ownerRequests.status, 'open')));
+      if (!affected(res)) continue;
+      this.emit('request.answered', { requestId: req.id, runId: id, status: 'cancelled', answers: [] });
+      this.asks.get(req.id)?.(null);
+    }
+    const file = parent.answerFile ? `\n\nWrite the new version in ${parent.answerFile}: that file is what is delivered.` : '';
+    const child = await this.queue({
+      workspaceId: parent.workspaceId, conversationId: parent.conversationId, origin: parent.origin, ref: parent.ref,
+      prompt: `The owner follows up on this work:\n\n${prompt}${file}`,
+      resume: parent.harnessRef, parentRunId: parent.id, title: parent.title, files: parent.files, memory: parent.memory,
+      requester: request.requester ?? null, principal: parent.principal, answerFile: parent.answerFile,
+    });
+    if (open.length) logger.info(`Run [${id}]: ${open.length} open request(s) cancelled by the follow-up run [${child}]`);
+    return child;
+  }
+
+  /** The runs that continue this one: follow-ups and answers after a restart, oldest first. */
+  async children(id: number): Promise<{ id: number; status: RunStatus; createdAt: Date }[]> {
+    await this.start();
+    const rows = await this.db.select({ id: runs.id, status: runs.status, createdAt: runs.createdAt }).from(runs)
+      .where(eq(runs.parentRunId, id)).orderBy(asc(runs.id));
+    return rows.map((r) => ({ id: r.id, status: r.status as RunStatus, createdAt: r.createdAt }));
   }
 
   // Starts queued runs while there are free slots. A second call during a pass makes it look again.

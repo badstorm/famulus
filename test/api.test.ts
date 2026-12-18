@@ -149,6 +149,42 @@ test('a run requested over HTTP is queued, runs and is read back with its events
   assert.equal((await call('POST', `/runs/${id}/cancel`)).statusCode, 409);
 });
 
+test('a follow-up continues a finished run with its origin and files, and cancels its open approval', async () => {
+  const id = await runs.request({ workspace: 'email:bianchi', prompt: 'Reply to Bianchi', origin: 'mail', ref: '42', files: 'mail-42', title: 'Bianchi' });
+  await runs.wait(id);
+  const pending = runs.owner.approve(id, { key: 'reply', action: 'Send the reply to Bianchi' });
+  for (let i = 0; i < 100 && !(await call('GET', '/requests')).json().requests.some((r: any) => r.run.id === id); i++) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  const res = await call('POST', `/runs/${id}/follow-up`, { prompt: 'more formal, please' });
+  assert.equal(res.statusCode, 201);
+  const child = res.json().id;
+  assert.deepEqual(await pending, { approved: false, status: 'cancelled', note: undefined, requestId: (await pending).requestId });
+  assert.ok(!(await call('GET', '/requests')).json().requests.some((r: any) => r.run.id === id), 'no open request left');
+  const done = await runs.wait(child);
+  assert.deepEqual([done.origin, done.ref, done.files, done.title, done.parentRunId, done.workspace.key],
+    ['mail', '42', 'mail-42', 'Bianchi', id, 'email:bianchi']);
+  assert.equal(done.answer, 'Done: The owner follows up on this work:\n\nmore formal, please');
+  assert.match(done.requester, /^device:\d+$/);
+  assert.deepEqual((await call('GET', `/runs/${id}`)).json().children.map((c: any) => [c.id, c.status]), [[child, 'done']]);
+
+  // Someone listens, so the agent's question waits for an answer: the run has not finished.
+  const listening = () => {};
+  events.on('run.request', listening);
+  const { id: asking } = (await call('POST', '/runs', { workspace: 'api:notes', prompt: 'ask' })).json();
+  let open: any;
+  for (let i = 0; i < 100 && !open; i++) {
+    open = (await call('GET', '/requests')).json().requests.find((r: any) => r.run.id === asking);
+    if (!open) await new Promise((r) => setTimeout(r, 10));
+  }
+  assert.equal((await call('POST', `/runs/${asking}/follow-up`, { prompt: 'and also' })).statusCode, 409, 'not finished yet');
+  await call('POST', `/requests/${open.id}/answer`, { answers: [{ id: 'q', values: ['y'] }] });
+  await runs.wait(asking);
+  events.off('run.request', listening);
+  assert.equal((await call('POST', '/runs/9999/follow-up', { prompt: 'x' })).statusCode, 404);
+  assert.equal((await call('POST', `/runs/${id}/follow-up`, { prompt: ' ' })).statusCode, 400);
+});
+
 test('a question of the agent is listed, streamed live and answered over HTTP', async () => {
   await app.listen({ port: 0, host: '127.0.0.1' });
   const { port } = app.server.address();
