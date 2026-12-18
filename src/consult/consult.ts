@@ -3,7 +3,6 @@
 import * as path from 'path';
 import { pathToFileURL } from 'url';
 import { getDynamicImport, resolveEsmEntry } from '../utils/esm';
-import { ACTIVITY_REGISTRY } from '../activity';
 import { logger } from '../utils/logger';
 import { checkQuestion } from './guard';
 
@@ -53,6 +52,12 @@ export interface ConsultEvent {
 
 export type ConsultObserver = (event: ConsultEvent) => void | Promise<void>;
 
+/** The log of consultations (the database module). */
+export interface ConsultStore {
+  recordConsultation(row: Record<string, any>): Promise<void>;
+  recentConsultations(limit?: number): Promise<any[]>;
+}
+
 const CLOUD_SYSTEM_PROMPT = `You advise a local AI agent that works inside a company. You never see the company's data,
 and you must not ask for it: the agent can only send you generic questions. Explain how to reason about the problem:
 the approach, the steps, the checks, the pitfalls. Be concise and concrete. Answer in the language of the question.`;
@@ -98,6 +103,12 @@ export class ConsultService {
   private observers = new Set<ConsultObserver>();
   /** Set by the owner (e.g. from a chat module): consultations are refused while paused. */
   paused = false;
+  /** Where consultations are logged: the database module, once set up. */
+  private store: ConsultStore | null = null;
+
+  setStore(store: ConsultStore | null): void {
+    this.store = store;
+  }
 
   configure(cloud: CloudConfig | undefined, local: LocalModelConfig | undefined): void {
     this.cloud = cloud;
@@ -237,8 +248,8 @@ export class ConsultService {
   }
 
   private async record(event: ConsultEvent): Promise<void> {
-    const db = ACTIVITY_REGISTRY.getDb();
-    if (!db?.recordConsultation) return;
+    const db = this.store;
+    if (!db) return;
     try {
       await db.recordConsultation({
         source: event.source, session: event.session || null, status: event.result.status, question: event.question,
@@ -251,8 +262,7 @@ export class ConsultService {
 
   /** Last consultations, newest first. */
   async recent(limit = 50): Promise<any[]> {
-    const db = ACTIVITY_REGISTRY.getDb();
-    return db?.recentConsultations ? db.recentConsultations(limit) : [];
+    return this.store ? this.store.recentConsultations(limit) : [];
   }
 }
 

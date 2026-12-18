@@ -19,47 +19,17 @@ async function open(moduleMigrations: [string, string][] = []): Promise<any> {
 
 const count = (db: any, table: string) => db.db.$client.prepare(`SELECT count(*) AS n FROM ${table}`).get().n;
 
-test('the queue: enqueue, dequeue, fail, retry, pause, resume, stats, cleanup', async () => {
-  const db = await open();
-  try {
-    assert.equal(db.isAvailable({}), true);
-    const id = await db.enqueueTask('mail', 'message 1', { payload: '{"a":1}', workspace: { path: '/projects/a', provider: 'local' } });
-    const task = await db.dequeueTask();
-    assert.equal(task.id, id);
-    assert.equal(task.payload, '{"a":1}');
-    assert.equal(task.workspace.path, '/projects/a');
-    assert.equal(await db.dequeueTask(), null);
-    await db.finishTask(id, 'error', 'boom');
-    assert.equal(await db.requeueFailedTasks(), 1);
-    assert.equal(await db.pauseTask(id), true);
-    assert.equal(await db.isTaskPaused(id), true);
-    assert.equal(await db.dequeueTask(), null);
-    assert.equal(await db.resumeTask(id), true);
-    const again = await db.dequeueTask();
-    await db.finishTask(again.id, 'done');
-    const stats = await db.getStats();
-    assert.equal(stats.completed, 1);
-    assert.equal(stats.total, 1);
-    const [recent] = await db.loadRecentTasks(5);
-    assert.ok(recent.finishedAt instanceof Date);
-    assert.equal(await db.cleanupOldRecords(0), 1);
-  } finally {
-    db.teardown();
-  }
-  assert.ok(fs.existsSync(path.join(dataDir, 'famulus.db')));
-});
-
-test('a restart applies no migration twice and fails what a dead process left running', async () => {
+test("the database: one file, the core's migrations applied once, no task queue", async () => {
   let db = await open();
-  const id = await db.enqueueTask('mail', 'left running');
-  await db.dequeueTask();
+  assert.equal(db.isAvailable({}), true);
   db.teardown();
   db = await open();
   try {
+    assert.ok(fs.existsSync(path.join(dataDir, 'famulus.db')));
     assert.equal(count(db, '__migrations_core'), fs.readdirSync(path.join(__dirname, '..', 'drizzle')).filter((f) => f.endsWith('.sql')).length);
-    const [task] = await db.loadRecentTasks(1);
-    assert.equal(task.id, id);
-    assert.equal(task.status, 'error');
+    const tables = db.db.$client.prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`).all().map((r: any) => r.name);
+    assert.ok(tables.includes('runs') && tables.includes('workspaces'));
+    assert.ok(!tables.includes('agent_tasks'), 'the old task queue is dropped');
   } finally {
     db.teardown();
   }
@@ -83,7 +53,8 @@ test('a module gets its tables from its own migrations, recorded apart from the 
   }
 });
 
-test('consultations are recorded and read back newest first', async () => {
+test('consultations are recorded and read back newest first, also through the consult service', async () => {
+  const { CONSULT } = require('../dist/consult/consult');
   const db = await open();
   try {
     await db.recordConsultation({ source: 'tool', status: 'answered', question: 'first' });
@@ -91,6 +62,7 @@ test('consultations are recorded and read back newest first', async () => {
     const rows = await db.recentConsultations(10);
     assert.deepEqual(rows.map((r: any) => r.question), ['second', 'first']);
     assert.ok(rows[0].createdAt instanceof Date);
+    assert.deepEqual((await CONSULT.recent(10)).map((r: any) => r.question), ['second', 'first']);
   } finally {
     db.teardown();
   }
@@ -103,7 +75,7 @@ test('a 0.1 database (PGlite) is left alone and the agent starts on SQLite', asy
   const db = await open();
   try {
     assert.equal(fs.readFileSync(path.join(legacy, 'PG_VERSION'), 'utf8'), '17\n');
-    assert.equal((await db.getStats()).total >= 0, true);
+    assert.equal(count(db, 'runs'), 0);
   } finally {
     db.teardown();
   }

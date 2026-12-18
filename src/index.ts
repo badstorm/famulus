@@ -256,9 +256,9 @@ const shutdownHandler: ShutdownHandler = async () => {
 
 // Public API for modules and projects: import from '@duckpage/famulus'.
 export { FamulusAgent };
-export { BaseModule, AiTask, TaskRegistry } from './types/module';
+export { BaseModule } from './types/module';
 export type {
-  TaskContext, ModuleContext, PipelineContext, HookHandler, HookFn, ConfigTab, ConfigTabField, NavItem, WebUiContext,
+  ModuleContext, PipelineContext, HookHandler, HookFn, ConfigTab, ConfigTabField, NavItem, WebUiContext,
 } from './types/module';
 // Fastify types for module routes, so modules depend on the core only.
 export type { FastifyInstance as WebUiApp, FastifyRequest, FastifyReply } from 'fastify';
@@ -284,10 +284,8 @@ export type {
   Run, RunStatus, RunRequest, RunFinishedHandler, RunsConfig, Workspace, Conversation, OwnerRequest, OwnerRequestStatus,
   OwnerQuestion, OwnerQuestionOption, OwnerAnswer,
 } from './runs/types';
-export { ACTIVITY_REGISTRY, KIND_LLM, STATUS_DONE, STATUS_ERROR } from './activity';
 export { DatabaseModule } from './modules/database';
-export type { EnqueueOptions } from './modules/database';
-export { agentTasks, consultations } from './db/schema';
+export { consultations, workspaces, conversations, runs, runEvents, ownerRequests } from './db/schema';
 export { migrationsTable } from './db/migrate';
 export { affected, dbFile } from './db/sqlite';
 export type { Db } from './db/sqlite';
@@ -308,9 +306,8 @@ export { parseSkillFrontmatter, loadSkillsFromDir, scaffoldSkillsToProject, rend
   stripSkillFrontmatter,
 } from './utils/skills';
 export type { SkillInfo } from './utils/skills';
-export type { WorkspaceRef } from './types/workspace';
 export { CONSULT, ConsultService, parseCloudConfig } from './consult/consult';
-export type { CloudConfig, ConsultRequest, ConsultResult, ConsultEvent, ConsultObserver, ConsultStatus } from './consult/consult';
+export type { CloudConfig, ConsultRequest, ConsultResult, ConsultEvent, ConsultObserver, ConsultStatus, ConsultStore } from './consult/consult';
 export { checkQuestion } from './consult/guard';
 
 // CLI only when run directly, and last: modules loaded by a command import the exports above.

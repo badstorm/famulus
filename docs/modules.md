@@ -14,8 +14,7 @@ peer dependency that always resolves to the running core.
 | `name`, `description`, `requiredConfig`, `isAvailable(config)` | when the module is on (usually: its config section is present) |
 | `harness` | the agent harness the module provides (`AgentHarness`, see below) |
 | `dependsOn` | modules that must be loaded and set up first |
-| `setup(config, ctx)`, `poll()`, `teardown()` | life cycle; `ctx` has the modules, the task registry, the event bus (`task.finished`) and `runPipeline` |
-| `tasks` | queued work, by `kind` (`ctx.modules.get('database').enqueueTask(...)`) |
+| `setup(config, ctx)`, `poll()`, `teardown()` | life cycle; `ctx` has the modules, the event bus, `runPipeline`, the database (`ctx.db`) and the [runs](#runs) (`ctx.runs`, `ctx.workspaces`, `ctx.conversations`, `ctx.owner`); `poll()` runs at every tick of the agent loop |
 | `hooks` | handlers of named pipelines, e.g. `email.received`, with an optional priority |
 | `sessionEnv(config)` | variables for the agent's sessions and tools, set in the agent's environment at start |
 | `configTabs` | a tab in `/config`: declared fields, or the module's own template with `save()` |
@@ -40,8 +39,7 @@ The core applies a module's migrations when the database starts, before the modu
 table of their own (`__migrations_<package name>`), so the numbering of a module never collides with the core's or
 another module's. The database is the agent's SQLite file (`/data/famulus.db`).
 
-Tasks go in the queue with `ctx.modules.get('database').enqueueTask(kind, reference, { payload, workspace })`; what
-the task needs (an email UID, a record id) goes in its payload. New work for the agent goes in [runs](#runs) instead.
+Work for the agent goes in [runs](#runs): there is no other queue.
 
 ## Runs
 
@@ -127,7 +125,7 @@ member, an object implementing `AgentHarness` from `@duckpage/famulus`.
 | `openSession({ cwd, tools, resume })` | a session working in `cwd`, with the core's `tools` (name, description, JSON schema of the arguments, `execute(args, signal)` returning text) next to the harness's own; `resume` continues the session whose `resumeRef` it is, also after a restart. `prompt(text, attachments)` resolves with the final answer; `subscribe()` streams its events (`text` deltas, whole assistant `message`s, `tool_start`, `tool_end`, `end`, `error`); `abort()`, `dispose()` |
 | `testConnection()`, `listModels()` | for `famulus check` and the status |
 
-Tasks keep calling `ctx.ai.analyze(prompt, { cwd })`: each call is one [run](#runs), a new session of the harness. Without a harness the
+A module that only needs an answer calls `ctx.ai.analyze(prompt, { cwd })`: each call is one [run](#runs), a new session of the harness. Without a harness the
 agent starts, logs that none is installed, and every prompt fails with the same message.
 [`@duckpage/famulus-pi`](https://github.com/duckpage/famulus-pi) is the reference implementation.
 

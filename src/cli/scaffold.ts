@@ -379,7 +379,7 @@ export class ${cls} extends BaseModule {
     logger.info(\`\${this.name}: ready\`);
   }
 
-  // Called at every agent tick: poll a source, enqueue work with ctx.modules.get('database').enqueueTask(...).
+  // Called at every agent tick: poll a source, request work for the agent with ctx.runs.request(...) (keep ctx from setup).
   async poll(): Promise<void> {}
 }
 
