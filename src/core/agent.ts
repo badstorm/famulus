@@ -7,6 +7,8 @@ import { HarnessAiClient, NO_HARNESS } from '../ai/harness-client';
 import { AgentHarness } from '../types/harness';
 import { logger } from '../utils/logger';
 import { CONSULT } from '../consult/consult';
+import { RunService } from '../runs/service';
+import { parseRunsConfig } from '../runs/types';
 
 export class PauseRequested extends Error {
   constructor() {
@@ -20,16 +22,20 @@ export class FamulusAgent {
   tasks: TaskRegistry;
   ai: BaseAiClient;
   config: Config;
-  /** Agent events: `task.finished` ({ task, status, error }) after each queued task. */
+  /** Agent events: `task.finished` ({ task, status, error }) after each queued task; `run.*` and `request.answered` (see RunService). */
   events = new EventEmitter();
   /** Promesse di setup dei moduli asincroni: run() le attende prima del primo tick. */
   private _setupPromises: Promise<void>[] = [];
+  private _databaseReady: Promise<void> | null = null;
+  /** Workspaces, conversations, runs and owner requests; null without the database module. */
+  runs: RunService | null = null;
 
   constructor(config: Config) {
     this.config = config;
     this.tasks = new TaskRegistry();
     this.discoverModules();
     this.tasks.discover(config, Array.from(this.modules.values()).flatMap((m) => m.tasks || []));
+    this.runs = this.createRunService(config);
     this.ai = this.createAiClient(config);
     CONSULT.configure(config.ai.cloud, {
       baseUrl: config.ai.openaiBaseUrl, modelId: config.ai.openaiModelId, apiKey: config.ai.apiKey,
@@ -74,6 +80,7 @@ export class FamulusAgent {
         });
       setupPromise.catch(() => {}); // reported above; run() waits with allSettled
       setups.set(module.name, setupPromise);
+      if (module.name === 'database') this._databaseReady = setupPromise;
       this._setupPromises.push(setupPromise);
       this.modules.set(module.name, module);
       logger.info(`Module loaded:   [${module.name}] ${module.description}`);
@@ -93,7 +100,24 @@ export class FamulusAgent {
       get db() {
         return (modules.get('database') as any)?.db ?? null;
       },
+      runs: this.runs,
+      workspaces: this.runs?.workspaces ?? null,
+      conversations: this.runs?.conversations ?? null,
+      owner: this.runs?.owner ?? null,
     };
+  }
+
+  private createRunService(config: Config): RunService | null {
+    const database: any = this.modules.get('database');
+    if (!database || !this._databaseReady) return null;
+    return new RunService({
+      db: () => database.db || null,
+      dbReady: () => this._databaseReady!,
+      allReady: () => Promise.allSettled(this._setupPromises),
+      harness: () => (this.ai as HarnessAiClient).loaded(),
+      events: this.events,
+      config: parseRunsConfig(config.extra?.runs, config.extra?.workspaces_dir),
+    });
   }
 
   /** Runs `hooks[name]` of every loaded module in order, until one sets ctx.handled or ctx.deferred. */
@@ -119,7 +143,7 @@ export class FamulusAgent {
   }
 
   private createAiClient(config: Config): BaseAiClient {
-    return new HarnessAiClient(config, () => this.harness, this.buildSystemPrompt());
+    return new HarnessAiClient(config, () => this.harness, this.buildSystemPrompt(), () => this.runs);
   }
 
   /** The harness of a loaded module: the one whose id is `ai.provider`, else the only one. */
@@ -148,6 +172,8 @@ export class FamulusAgent {
     const harness = this.harness;
     if (harness) logger.info(`Agent harness: ${harness.id} (model: ${this.config.ai.modelName || 'default'})`);
     else logger.warning(NO_HARNESS);
+    // Runs left running by a previous process become interrupted, then the queued ones start.
+    await this.runs?.start().catch((exc) => logger.error(`runs: not started: ${exc?.message || exc}`));
     
     await this.tick();
     

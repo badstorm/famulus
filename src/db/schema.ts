@@ -1,5 +1,5 @@
 // The core's tables. A change here is followed by `npm run db:generate <name>`, which writes the migration into drizzle/.
-import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
+import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core';
 
 // Milliseconds since the epoch, read back as a Date.
 const time = (name: string) => integer(name, { mode: 'timestamp_ms' });
@@ -37,3 +37,89 @@ export const consultations = sqliteTable('consultations', {
   answer: text('answer'),
   model: text('model'),
 });
+
+/** The folder for one subject (a customer, a chat, an order): its files, history and notes. */
+export const workspaces = sqliteTable('workspaces', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  /** Chosen by the module, e.g. `email:<address>`. */
+  key: text('key').notNull().unique(),
+  name: text('name').notNull(),
+  path: text('path').notNull(),
+  createdAt: time('created_at').notNull().$defaultFn(now),
+  lastRunAt: time('last_run_at'),
+});
+
+/** Runs that follow each other (an email thread, a chat), in one workspace. */
+export const conversations = sqliteTable('conversations', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  workspaceId: integer('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  /** Chosen by the module, e.g. the Message-ID that started an email thread. */
+  key: text('key').notNull(),
+  title: text('title'),
+  summary: text('summary'),
+  /** The harness session of the last run, for runs that continue it. */
+  harnessRef: text('harness_ref'),
+  createdAt: time('created_at').notNull().$defaultFn(now),
+  updatedAt: time('updated_at').notNull().$defaultFn(now),
+}, (t) => [uniqueIndex('idx_conversations_key').on(t.workspaceId, t.key)]);
+
+/** One piece of work: a prompt, run by the core through the agent harness. */
+export const runs = sqliteTable('runs', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  workspaceId: integer('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  conversationId: integer('conversation_id').references(() => conversations.id, { onDelete: 'set null' }),
+  /** The module that requested it, and its own reference (an email UID, a chat message). */
+  origin: text('origin').notNull(),
+  ref: text('ref'),
+  prompt: text('prompt').notNull(),
+  /** Images passed with the prompt, as JSON. */
+  attachments: text('attachments'),
+  /** Continue the conversation's harness session instead of starting one. */
+  continueSession: integer('continue_session', { mode: 'boolean' }).notNull().default(false),
+  /** A harness session to continue (the run an owner's answer resumes after a restart). */
+  resume: text('resume'),
+  parentRunId: integer('parent_run_id'),
+  /** queued, running, waiting_owner, done, error, interrupted. */
+  status: text('status').notNull().default('queued'),
+  answer: text('answer'),
+  error: text('error'),
+  harnessRef: text('harness_ref'),
+  escalated: integer('escalated', { mode: 'boolean' }).notNull().default(false),
+  createdAt: time('created_at').notNull().$defaultFn(now),
+  startedAt: time('started_at'),
+  finishedAt: time('finished_at'),
+  /** When the origin's onFinished handler got it. */
+  notifiedAt: time('notified_at'),
+}, (t) => [
+  index('idx_runs_status').on(t.status),
+  index('idx_runs_origin').on(t.origin, t.notifiedAt),
+  index('idx_runs_conversation').on(t.conversationId),
+]);
+
+/** What happened in a run: prompt, assistant messages, tool calls, requests, errors. */
+export const runEvents = sqliteTable('run_events', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  runId: integer('run_id').notNull().references(() => runs.id, { onDelete: 'cascade' }),
+  at: time('at').notNull().$defaultFn(now),
+  type: text('type').notNull(),
+  /** JSON. */
+  data: text('data'),
+}, (t) => [index('idx_run_events_run').on(t.runId)]);
+
+/** A question the agent asks the owner during a run (approvals later). */
+export const ownerRequests = sqliteTable('owner_requests', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  runId: integer('run_id').notNull().references(() => runs.id, { onDelete: 'cascade' }),
+  kind: text('kind').notNull().default('question'),
+  /** open, answered, skipped, expired, cancelled. */
+  status: text('status').notNull().default('open'),
+  /** The agent's words before the questions. */
+  message: text('message'),
+  /** JSON: [{ id, question, detail, options: [{ value, label, detail }], multiple }]. */
+  questions: text('questions').notNull(),
+  /** JSON: [{ id, values, text }]. */
+  answers: text('answers'),
+  createdAt: time('created_at').notNull().$defaultFn(now),
+  expiresAt: time('expires_at'),
+  answeredAt: time('answered_at'),
+}, (t) => [index('idx_owner_requests_status').on(t.status)]);

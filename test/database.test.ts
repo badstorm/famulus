@@ -56,7 +56,7 @@ test('a restart applies no migration twice and fails what a dead process left ru
   db.teardown();
   db = await open();
   try {
-    assert.equal(count(db, '__migrations_core'), 1);
+    assert.equal(count(db, '__migrations_core'), fs.readdirSync(path.join(__dirname, '..', 'drizzle')).filter((f) => f.endsWith('.sql')).length);
     const [task] = await db.loadRecentTasks(1);
     assert.equal(task.id, id);
     assert.equal(task.status, 'error');

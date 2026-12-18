@@ -41,7 +41,61 @@ table of their own (`__migrations_<package name>`), so the numbering of a module
 another module's. The database is the agent's SQLite file (`/data/famulus.db`).
 
 Tasks go in the queue with `ctx.modules.get('database').enqueueTask(kind, reference, { payload, workspace })`; what
-the task needs (an email UID, a record id) goes in its payload.
+the task needs (an email UID, a record id) goes in its payload. New work for the agent goes in [runs](#runs) instead.
+
+## Runs
+
+A module asks the agent for work with a **run**: a prompt executed by the core through the agent harness, in a
+**workspace**, the folder of one subject (a customer, a chat). Runs are queued in the database and executed
+`runs.max_parallel` at a time (default 1, one local model); every event is recorded.
+
+```ts
+// In setup(ctx), with dependsOn: ['database'].
+const ws = await ctx.workspaces.get(`email:${from}`, { name: senderName });   // DATA_DIR/workspaces/<name>/
+const conv = (await ctx.conversations.find(ws, references)) || await ctx.conversations.get(ws, messageId);
+await ctx.runs.request({ workspace: ws, conversation: conv, prompt, attachments, origin: 'mail', ref: uid });
+
+ctx.runs.onFinished('mail', async (run) => {
+  // run.status: 'done' | 'error' | 'interrupted'; run.answer, run.error, run.ref, run.workspace.path
+});
+```
+
+| call | what it does |
+|---|---|
+| `workspaces.get(key, { name, path })` | the workspace of `key`, created with its folder on first use; `path` puts it outside `workspaces_dir` |
+| `conversations.get(workspace, key, { title })`, `find(workspace, keys)` | runs that follow each other (an email thread, a chat): no two runs of a conversation run at once |
+| `runs.request({ workspace, conversation, prompt, attachments, origin, ref, continueSession })` | queues a run and returns its id; `continueSession` continues the conversation's harness session (a chat), otherwise each run is a new session (an email) |
+| `runs.wait(id)` | the run once finished |
+| `runs.onFinished(origin, handler)` | every finished run of `origin`, also the ones that finished or were interrupted while the module was not listening (a restart); at least once, so a crash during the handler delivers the run again |
+| `runs.cancel(id)`, `runs.get(id)`, `runs.events(id)` | stop a run; read it and its events |
+
+A run goes `queued → running → (waiting_owner →) done | error | interrupted`. A run left running by a restart becomes
+`interrupted`, with its events; the module decides whether to request it again. A run with no event for
+`runs.idle_timeout_minutes` is stopped. With [cloud consult](cloud-consult.md) on, a run that stalls or ends without an
+answer gets one round of generic advice from the cloud model (`ai.cloud.auto_escalate`), and the agent has the
+`consult_cloud` tool. `ctx.ai.analyze(prompt, { cwd })` is a run too, in the workspace of `cwd`.
+
+Events on `ctx.events`: `run.queued`, `run.started`, `run.finished` (`{ run }`), `run.text` (`{ runId, delta }`),
+`run.tool` (`{ runId, phase, name }`), `run.request` (`{ request }`) and `request.answered`.
+
+### Questions to the owner
+
+The agent has the tool `ask_owner`: questions, with options or free text. The request is saved, the run waits
+(`waiting_owner`) without holding its slot, and `run.request` goes on the bus. A module that can reach the owner (a
+chat) shows it and answers:
+
+```ts
+ctx.events.on('run.request', async ({ request }) => {
+  // request.id, request.message, request.questions[{ id, question, options[{ value, label }], multiple }],
+  // request.run.origin / .ref / .workspace: where it comes from
+});
+await ctx.owner.answer(requestId, [{ id: 'pick', values: ['b'], text: 'the cheaper one' }]);   // null: skip
+const open = await ctx.owner.open();   // still unanswered, e.g. to show them again after a restart
+```
+
+With no listener the tool tells the agent that nobody can answer. A question unanswered after
+`runs.ask_timeout_minutes` lets the agent go on with its own judgement. After a restart the question stays open; its
+answer queues a new run that continues the interrupted harness session.
 
 ## An agent harness
 
@@ -55,7 +109,7 @@ member, an object implementing `AgentHarness` from `@duckpage/famulus`.
 | `openSession({ cwd, tools, resume })` | a session working in `cwd`, with the core's `tools` (name, description, JSON schema of the arguments, `execute(args, signal)` returning text) next to the harness's own; `resume` continues the session whose `resumeRef` it is, also after a restart. `prompt(text, attachments)` resolves with the final answer; `subscribe()` streams its events (`text` deltas, whole assistant `message`s, `tool_start`, `tool_end`, `end`, `error`); `abort()`, `dispose()` |
 | `testConnection()`, `listModels()` | for `famulus check` and the status |
 
-Tasks keep calling `ctx.ai.analyze(prompt, { cwd })`: each call is one session of the harness. Without a harness the
+Tasks keep calling `ctx.ai.analyze(prompt, { cwd })`: each call is one [run](#runs), a new session of the harness. Without a harness the
 agent starts, logs that none is installed, and every prompt fails with the same message.
 [`@duckpage/famulus-pi`](https://github.com/duckpage/famulus-pi) is the reference implementation.
 
@@ -75,9 +129,9 @@ CONSULT.paused = true;   // consultations are refused until set back to false
 
 `@duckpage/famulus-chat` uses it to copy consultations into the chat and to let the owner write `stop` and `start`.
 
-## Questions from a session
+## Questions from a PI Web session
 
-An agent session can stop to ask: PI Web's `ask_user` tool (questions, with options or free text) or
+Until PI Web leaves the core (#19), an agent session started with `PiWebProjectClient` can stop to ask: PI Web's `ask_user` tool (questions, with options or free text) or
 `request_human_intervention` (one free-text request). The core finds the question when the run ends, hands it to the
 handler a module registered, waits for the answers, sends them to the same session and waits for it to finish. Every
 session started with `PiWebProjectClient` gets this, whatever started it (an email, a chat message, a task).

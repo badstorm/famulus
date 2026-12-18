@@ -5,6 +5,7 @@ import { agentDataDir } from '../utils/data-path';
 import { WorkspaceRef } from './workspace';
 import type { AgentHarness } from './harness';
 import type { Db } from '../db/sqlite';
+import type { RunService } from '../runs/service';
 
 /** What a task receives: the config and the AI client, plus whatever the trigger adds. */
 export interface TaskContext {
@@ -106,13 +107,25 @@ export interface ModuleContext {
   config: any;
   modules: Map<string, BaseModule>;
   tasks: TaskRegistry;
-  /** Agent events: `task.finished` ({ task, status, error }), plus any a module emits. */
+  /**
+   * Agent events: `task.finished` ({ task, status, error }); `run.queued`, `run.started`, `run.finished` ({ run }),
+   * `run.text` ({ runId, delta }), `run.tool` ({ runId, phase, name, ... }), `run.request` ({ request }),
+   * `request.answered` ({ requestId, runId, status, answers }); plus any a module emits.
+   */
   events: EventEmitter;
   /** Runs the `hooks[name]` of every loaded module; returns the last error a handler threw. */
   runPipeline<T extends PipelineContext>(name: string, ctx: T): Promise<{ error?: any }>;
   agent: any;
   /** Drizzle on the agent's database, once the database module is set up (declare dependsOn: ['database']). */
   readonly db: Db | null;
+  /** Runs: request work for the agent, wait for it, get it once finished (null without the database). */
+  runs: RunService | null;
+  /** One folder per subject: `workspaces.get(key, { name })`. */
+  workspaces: RunService['workspaces'] | null;
+  /** Runs that follow each other in a workspace: `conversations.get(workspace, key)`, `find(workspace, keys)`. */
+  conversations: RunService['conversations'] | null;
+  /** The agent's questions: `owner.answer(requestId, answers)`, `owner.open()`. */
+  owner: RunService['owner'] | null;
 }
 
 // Optional members, declared here so a module may implement them as a property or an accessor.
