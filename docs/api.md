@@ -17,6 +17,7 @@ device's name and its last use. To get one:
   own there too ([The CLI](cli.md)).
 
 `GET /api/v1/tokens` lists them; `DELETE /api/v1/tokens/<id>` revokes one, and its requests are refused from then on.
+`PUT /api/v1/owner/password` with `{ "current_password": "…", "new_password": "…" }` changes the password (at least 12 characters).
 
 ```sh
 TOKEN=$(curl -s -X POST localhost:3000/api/v1/auth/token -H 'content-type: application/json' \
@@ -29,6 +30,7 @@ curl -s localhost:3000/api/v1/status -H "Authorization: Bearer $TOKEN"
 | | |
 |---|---|
 | `GET /status` | version, harness and model, modules with their health, runs by status, open questions |
+| `GET /runs/search?q=` | the core's full-text search over finished runs, as summary rows (`workspace`, `limit`) |
 | `GET /runs`, `GET /runs/<id>`, `GET /runs/<id>/events` | the [runs](modules.md#runs), newest first, and what happened in one; `?view=summary` gives one light row per run (the start of request and answer, open requests, the latest decision, how many files it wrote, a readable origin), `?origin=` takes several, comma-separated |
 | `POST /runs`, `POST /runs/<id>/cancel` | work for the agent (`{ "workspace": "api:notes", "prompt": "…" }`), and stopping it. `attachments: [{ name, mimeType, data }]` (base64, 20 MB at most) are saved in `request-<time>/attachments/`, named in the prompt, and images reach the agent as images |
 | `POST /runs/<id>/follow-up` | the owner writes about a finished run (`{ "prompt": "make it more formal" }`): a child run continues it with its context, and its module delivers the new result (an email's reply is asked for approval again); the run's open requests are cancelled. `GET /runs/<id>` lists its `children`. It takes `attachments` like `POST /runs`, saved in `follow-up-<time>/attachments/` |

@@ -213,6 +213,23 @@ paths:
       responses:
         '200': { description: Revoked }
         '404': { description: Unknown or already revoked }
+  /owner/password:
+    put:
+      summary: Changes the owner's password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, minLength: 12 }
+      responses:
+        '200': { description: 'Changed: { changed: true }' }
+        '400': { description: The new password is too short }
+        '401': { description: Wrong current password }
   /status:
     get:
       summary: 'The instance (id: its public key; name and owner), version, harness and model, modules with their health, runs by status, open requests, cloud consult'
@@ -259,6 +276,16 @@ paths:
       responses:
         '201': { description: Queued, content: { application/json: { schema: { type: object, properties: { id: { type: integer } } } } } }
         '400': { description: 'Missing workspace or prompt, or attachments that are not valid or too heavy' }
+  /runs/search:
+    get:
+      summary: Finished runs matching the core's full-text search, as summary rows
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+        - { name: workspace, in: query, schema: { type: integer }, description: A workspace id }
+        - { name: limit, in: query, schema: { type: integer, maximum: 20, default: 20 } }
+      responses:
+        '200': { description: 'OK: RunSummary items', content: { application/json: { schema: { type: object, properties: { runs: { type: array, items: { $ref: '#/components/schemas/RunSummary' } } } } } } }
+        '400': { description: Missing query }
   /runs/{id}:
     get:
       summary: 'One run, with the runs that continue it (children: follow-ups, answers after a restart) and the files it wrote (written, newest first)'

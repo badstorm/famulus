@@ -154,6 +154,20 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
 
   app.get('/tokens', async () => ({ tokens: await tokens.list() }));
 
+  // Change the owner's password: the current one is needed even with a valid device token.
+  app.put('/owner/password', async (request) => {
+    const body: any = request.body || {};
+    const owner = new OwnerPassword();
+    if (!owner.validate(String(body.current_password || ''))) throw new HttpError(401, 'wrong password');
+    try {
+      owner.set(String(body.new_password || ''));
+    } catch (exc: any) {
+      throw bad(String(exc?.message || exc));
+    }
+    logger.info('api: owner password changed');
+    return { changed: true };
+  });
+
   app.delete('/tokens/:id', async (request) => {
     const id = intParam((request.params as any).id, 'id');
     if (!(await tokens.revoke(id))) throw notFound(`token ${id}`);
@@ -221,6 +235,23 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
     if (q.view === 'summary') return { runs: (await runs().listSummaries(filter)).map(labelled) };
     if (q.view && q.view !== 'full') throw bad('view is summary or full');
     return { runs: await runs().list(filter) };
+  });
+
+  // Finished runs matching the core's full-text search, as summary rows.
+  app.get('/runs/search', async (request) => {
+    const q: any = request.query || {};
+    const query = String(q.q || '').trim();
+    if (!query) throw bad('q is needed');
+    const found = await runs().search(query, {
+      workspaceId: q.workspace ? intParam(q.workspace, 'workspace') : undefined,
+      limit: q.limit ? intParam(q.limit, 'limit') : 20,
+    });
+    const out: RunSummary[] = [];
+    for (const run of found) {
+      const summary = await runs().runSummary(run.id);
+      if (summary) out.push(labelled(summary));
+    }
+    return { runs: out };
   });
 
   // A run with the files it wrote (`written`), newest first.
