@@ -28,7 +28,9 @@ podman run -d --name my-agent -p 127.0.0.1:3000:3000 \
   -v ./data:/data:Z,U -v ./projects:/projects:Z,U my-agent
 ```
 
-Open `http://localhost:3000`, set the model server and the modules in `/config`, and restart.
+Set the model server and the modules in `data/config/config.yaml`, restart, then set the owner's password with
+`podman exec -it my-agent famulus owner password`: the Famulus app and the CLI use the [client API](docs/api.md)
+on port 3000 with a token given for it.
 
 To build the core and the modules yourself, see [from source](docs/install.md#from-source).
 
@@ -41,7 +43,7 @@ To build the core and the modules yourself, see [from source](docs/install.md#fr
 | [Malleus](docs/malleus.md) | using it with Malleus or another OpenAI-compatible server |
 | [Projects](docs/projects.md) | your agent as a project, and the `famulus` CLI |
 | [Client API](docs/api.md) | the HTTP API of the app and the CLI: tokens, runs, questions, live events |
-| [Writing a module](docs/modules.md) | the module contract, hooks, runs, Web UI |
+| [Writing a module](docs/modules.md) | the module contract, config schema and actions, hooks, runs |
 | [Configuration](docs/configuration.md) | the config sections and the environment variables |
 | [Network](docs/network.md) | every connection the image can open |
 | [Cloud consult](docs/cloud-consult.md) | asking a cloud model how to reason, without sending data |

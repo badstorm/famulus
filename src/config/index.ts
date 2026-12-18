@@ -69,8 +69,8 @@ export class ConfigLoader {
     return config;
   }
 
-  // Carica la configurazione per la Web UI senza validazioni "da runtime" ne' eccezioni: deve poter partire anche con una configurazione minima.
-  static loadForWebUi(configPath: string): Config | undefined {
+  /** The config without the runtime checks and without throwing: undefined when the file is missing or unreadable. */
+  static loadLenient(configPath: string): Config | undefined {
     try {
       if (!fs.existsSync(configPath)) return undefined;
       const yaml = require('js-yaml');
@@ -106,7 +106,7 @@ export class ConfigLoader {
   }
 
   private static parseConfig(data: any): Config {
-    // Tollerante a sezioni mancanti (usato anche da loadForWebUi)
+    // Tolerates missing sections (loadLenient)
     const ai = data.ai || {};
     const processingRaw = data.processing || null;
 

@@ -1,57 +1,47 @@
 import { EventEmitter } from 'events';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance } from 'fastify';
 import { BaseAiClient } from './ai';
 import type { AgentHarness } from './harness';
 import type { Db } from '../db/sqlite';
 import type { RunService } from '../runs/service';
 
-/** A field of a module's config tab: its key in the YAML section (dots for nested keys, e.g. "telegram.chat_id") and its widget on /config. */
-export interface ConfigTabField {
-  key: string;
-  label: string;
-  type?: 'text' | 'password' | 'number' | 'checkbox' | 'textarea' | 'select' | 'list';
-  placeholder?: string;
-  helpText?: string;
-  default?: string | number | boolean;
-  /** For type "select". */
-  options?: { value: string; label: string }[];
-}
+/** A JSON Schema (draft 2020-12). Secrets are marked `writeOnly: true`: the API masks them. */
+export type JsonSchema = Record<string, any>;
 
-/** Tab di configurazione dichiarato da un modulo (es. GiteaModule): la webui lo renderizza in /config senza bisogno di codice per-tab nella libreria. */
-export interface ConfigTab {
-  id: string;
-  label: string;
-  /** Chiave YAML top-level letta/scritta (es. "gitea"): i campi non elencati qui restano intatti al salvataggio. */
+/** The YAML section a module reads, described for the CLI and the app (which validate and edit it from the schema). */
+export interface ModuleConfigSection {
+  /** The top-level key, e.g. "mail". */
   section: string;
-  /** true = mostra il checkbox "Abilita ..." che rimuove l'intera sezione se disattivato (like a module's own section). */
-  optional?: boolean;
-  fields: ConfigTabField[];
-  /** A template of the module (in its views) rendered in the tab instead of the fields; it gets `tab`, `form`, `section`. Form names: `<section>_<key>`. */
-  view?: string;
-  /** Builds the section from the submitted form (with `view`); default: the declared fields. */
-  save?(section: any, form: Record<string, string>): any;
+  title: string;
+  description?: string;
+  /** The section's JSON Schema: an object with titles, descriptions and defaults; secrets with `writeOnly: true`. */
+  schema: JsonSchema;
 }
 
-/** An entry of the Web UI menu. */
-export interface NavItem {
-  /** Highlighted when a page renders with `active` equal to it. */
-  id: string;
-  label: string;
-  href: string;
-  /** A Bootstrap Icons name, e.g. "envelope". */
-  icon?: string;
+/** Something the owner can do with a module besides config (test the mailbox, send a test message). */
+export interface ModuleAction {
+  title: string;
+  description?: string;
+  /** The input's JSON Schema; omitted = no input. */
+  input?: JsonSchema;
+  /** Runs the action; the result goes back as JSON. A thrown error is shown to the owner. */
+  run(input: any, ctx: ModuleActionContext): any | Promise<any>;
 }
 
-/** What a module's Web UI routes receive. */
-export interface WebUiContext {
-  /** The parsed config (null when the Web UI runs without one). */
+/** What an action receives besides its input. */
+export interface ModuleActionContext {
+  /** The section of the module as in the config file (null when missing). */
   config: any;
-  /** The agent in the same process (command "run"); null for "webui" alone, where modules are not set up. */
-  agent: any | null;
-  /** Loaded modules (with the agent) or all module instances. */
   modules: Map<string, BaseModule>;
-  /** The login check, for routes registered with publicRoutes that need it after all. */
-  requireAuth: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
+}
+
+/** What a module's public routes (webhooks) receive. */
+export interface PublicRoutesContext {
+  /** The parsed config. */
+  config: any;
+  /** The agent in this process. */
+  agent: any;
+  modules: Map<string, BaseModule>;
 }
 
 /** A named pipeline run by a module (e.g. `email.received`): handlers run in order until one sets `handled` or `deferred`. */
@@ -94,16 +84,16 @@ export interface ModuleContext {
 
 // Optional members, declared here so a module may implement them as a property or an accessor.
 export interface BaseModule {
-  /** Label in the Web UI status bar; with it the module's getHealthStatus() is shown. */
+  /** A short name for status lists, e.g. "Email". */
   readonly statusLabel?: string;
+  /** The module's config section, described with a JSON Schema. */
+  readonly configSection?: ModuleConfigSection;
+  /** What the owner can do with the module besides config, by name. */
+  readonly actions?: Record<string, ModuleAction>;
   /** Variables for the agent's sessions and tools (e.g. a service URL), set in the agent's environment at start. */
   sessionEnv?(config: any): Record<string, string | undefined>;
-  /** Web UI routes, behind login. Render with reply.view('<template>', { active: '<nav id>', ... }). */
-  webui?(app: FastifyInstance, ctx: WebUiContext): void | Promise<void>;
-  /** Web UI routes without login (webhooks): check the caller yourself. */
-  publicRoutes?(app: FastifyInstance, ctx: WebUiContext): void | Promise<void>;
-  /** Entries for the Web UI menu. */
-  readonly navItems?: NavItem[];
+  /** Routes without a device token on the agent's server (webhooks): check the caller yourself. */
+  publicRoutes?(app: FastifyInstance, ctx: PublicRoutesContext): void | Promise<void>;
   /** The agent harness this module provides (see AgentHarness); the core runs every session through one. */
   readonly harness?: AgentHarness;
 }
@@ -112,7 +102,6 @@ export abstract class BaseModule {
   abstract name: string;
   abstract description: string;
   requiredConfig: string[] = [];
-  configTabs: ConfigTab[] = [];
   /** Modules that must be loaded (and set up) before this one; missing = this module is skipped. */
   dependsOn: string[] = [];
   /** Handlers for named pipelines run by other modules (see PipelineContext). */
@@ -133,7 +122,7 @@ export abstract class BaseModule {
     // Optional cleanup
   }
 
-  /** Stato runtime per la status bar della webui (GET /status/services); default "unknown" per i moduli che non lo implementano. */
+  /** The module's health, shown by GET /api/v1/status and /modules; "unknown" unless the module says otherwise. */
   getHealthStatus(): { state: 'ok' | 'error' | 'unknown'; message?: string } {
     return { state: 'unknown' };
   }

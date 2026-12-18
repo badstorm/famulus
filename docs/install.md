@@ -50,7 +50,7 @@ core checkout instead of the core on npm.
 ## First start
 
 On first start the container copies the project's `config/config.yaml` to `data/config/config.yaml`. Set the
-model server and the modules' sections there or from the Web UI (`/config`), then restart. Every
+model server and the modules' sections there or through the [client API](api.md) (`PUT /api/v1/config/<section>`), then restart. Every
 setting is described in [Configuration](configuration.md). The queue and the activity go to the agent's SQLite
 database, `data/famulus.db`: nothing to install ([Database](configuration.md#database)).
 

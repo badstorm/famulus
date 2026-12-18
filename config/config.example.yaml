@@ -4,7 +4,7 @@
 ai:
   provider: "pi"                  # the agent harness, when the project has more than one
   # malleus (default: https://github.com/duckpage/malleus) or openai: any OpenAI-compatible
-  # server (llama.cpp, vLLM, Ollama...). With Malleus the Web UI shows the model's status.
+  # server (llama.cpp, vLLM, Ollama...). With Malleus, GET /api/v1/model shows the model's status.
   engine: "malleus"
   # The harness registers this model at start (no model catalog file); restart after a change.
   openai_base_url: "http://malleus:8090/v1"
@@ -52,11 +52,6 @@ runs:
   conversation_summaries: true # the local model keeps a summary per conversation, updated after each run
   search_all_workspaces: false # search_history looks only in the run's workspace
 # workspaces_dir: /data/workspaces
-
-webui:
-  enabled: true
-  port: 3000
-  host: "0.0.0.0"
 
 # The pi harness (@duckpage/famulus-pi): timeouts for slow local models.
 # pi:

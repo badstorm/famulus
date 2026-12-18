@@ -47,7 +47,7 @@ A refused question goes back to the agent with the reason, and the agent rewrite
 - `max_per_hour` and `max_per_session` cap the calls; `max_question_chars` caps the question.
 - Every consultation, sent or refused, is written in the `consultations` table (question, status, reasons, answer,
   model) and logged.
-- The Web UI status bar shows *Cloud consult* while the feature is on.
+- `GET /api/v1/status` says whether the feature is on (`consult`).
 - With [`@duckpage/famulus-chat`](https://github.com/duckpage/famulus-chat) every consultation is copied into the chat, and
   the owner can write `stop` and `start` to pause and resume them.
 

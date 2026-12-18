@@ -266,5 +266,5 @@ export class ConsultService {
   }
 }
 
-/** The process-wide service: the Web UI endpoint, the session client and the modules share it. */
+/** The process-wide service: the API, the session client and the modules share it. */
 export const CONSULT = new ConsultService();

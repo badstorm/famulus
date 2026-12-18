@@ -89,7 +89,7 @@ export function registeredSkillsDirs(): string[] {
   return [...moduleSkillDirs];
 }
 
-/** The owner's skills, editable from the Web UI: SKILLS_DIR. */
+/** The owner's skills, editable through the API: SKILLS_DIR. */
 export function userSkillsDir(): string {
   return process.env.SKILLS_DIR || '/app/skills';
 }
