@@ -279,7 +279,7 @@ export { RunService, Slots, normalizeQuestions } from './runs/service';
 export type { RunServiceOptions } from './runs/service';
 export { Workspaces, Conversations, slugify } from './runs/workspaces';
 export { parseRunsConfig, formatAnswers, FINISHED_STATUSES } from './runs/types';
-export { HISTORY_FILE, NOTES_FILE, memoryInstructions, historyLine, conversationContext, ftsQuery, completeLocal } from './runs/memory';
+export { HISTORY_FILE, NOTES_FILE, memoryInstructions, historyLine, conversationContext, ftsQuery, completeLocal, noReasoningFields } from './runs/memory';
 export type {
   Run, RunStatus, RunRequest, RunFinishedHandler, RunsConfig, Workspace, Conversation, OwnerRequest, OwnerRequestStatus,
   OwnerQuestion, OwnerQuestionOption, OwnerAnswer,

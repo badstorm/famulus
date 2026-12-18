@@ -146,6 +146,8 @@ export class RunService {
   private readonly waiters = new Map<number, ((run: Run) => void)[]>();
   private readonly handlers = new Map<string, RunFinishedHandler>();
   private readonly delivering = new Set<number>();
+  /** Conversation summaries being written, by conversation id. */
+  private readonly summaries = new Map<number, Promise<void>>();
   /** Open questions of live runs, by request id. */
   private readonly asks = new Map<number, (answers: OwnerAnswer[] | null) => void>();
 
@@ -322,6 +324,11 @@ export class RunService {
       logger.info(`Run [${row.id}] started (${row.origin}${row.ref ? ` ${row.ref}` : ''}) in ${workspace.path}`);
       const conversation = row.conversationId ? await this.conversations.byId(row.conversationId) : null;
       const resume = row.resume || (row.continueSession ? conversation?.harnessRef : null) || undefined;
+      // The previous run's summary of this conversation, if it is still being written.
+      if (conversation && row.memory && !resume) {
+        await this.summaries.get(conversation.id);
+        conversation.summary = (await this.conversations.byId(conversation.id))?.summary ?? conversation.summary;
+      }
       const base = this.opts.systemPrompt?.();
       const systemPrompt = row.memory && base ? `${base}\n\n${memoryInstructions(workspace.path)}` : base;
       // A new session in a conversation starts from its summary and its earlier runs; a resumed one has them.
@@ -380,12 +387,14 @@ export class RunService {
     } catch (exc: any) {
       logger.error(`Run [${row.id}] not saved: ${exc?.message || exc}`);
     }
-    if (row.memory && workspace) await this.remember(row, workspace, status, answer, error);
+    if (row.memory && workspace) this.writeHistory(row, workspace, status, answer, error);
     if (status === 'done') logger.info(`Run [${row.id}] done`);
     else logger.warning(`Run [${row.id}] ${status}: ${error}`);
     this.slots.release();
     this.pump();
+    // The result first (the email's reply): the summary is for the next run of the conversation, which waits for it.
     await this.afterFinish(row.id);
+    if (row.memory && status === 'done' && row.conversationId) await this.summarize(row, row.conversationId, answer);
   }
 
   // One prompt to the session; a stall or a cancel ends it with what was produced.
@@ -415,24 +424,37 @@ export class RunService {
     };
   }
 
-  // history.md gets the run's line; the conversation's summary takes in the exchange. Before the slot is released:
-  // the summary uses the same model.
-  private async remember(row: RunRow, workspace: Workspace, status: RunStatus, answer: string, error: string | null): Promise<void> {
+  // history.md gets the run's line.
+  private writeHistory(row: RunRow, workspace: Workspace, status: RunStatus, answer: string, error: string | null): void {
     try {
       appendHistory(workspace.path, this.historyEntry(row, { status, answer, error }));
     } catch (exc: any) {
       logger.warning(`Run [${row.id}]: history.md not written: ${exc?.message || exc}`);
     }
-    if (status !== 'done' || !row.conversationId || !this.opts.complete || !this.opts.config.summaries) return;
-    try {
-      const conversation = await this.conversations.byId(row.conversationId);
-      const summary = await this.opts.complete(SUMMARY_PROMPT, summaryInput(conversation?.summary ?? null, row.prompt, answer));
-      if (summary) {
-        await this.db.update(conversations).set({ summary, updatedAt: new Date() }).where(eq(conversations.id, row.conversationId));
+  }
+
+  // The conversation's summary takes in the exchange. A run of the same conversation that starts meanwhile waits for it.
+  private summarize(row: RunRow, conversationId: number, answer: string): Promise<void> {
+    if (!this.opts.complete || !this.opts.config.summaries) return Promise.resolve();
+    const complete = this.opts.complete;
+    const previous = this.summaries.get(conversationId) || Promise.resolve();
+    const job = previous.then(async () => {
+      try {
+        const conversation = await this.conversations.byId(conversationId);
+        const summary = await complete(SUMMARY_PROMPT, summaryInput(conversation?.summary ?? null, row.prompt, answer, row.title));
+        if (summary) {
+          await this.db.update(conversations).set({ summary, updatedAt: new Date() }).where(eq(conversations.id, conversationId));
+        }
+        logger.info(`Run [${row.id}]: conversation summary updated`);
+      } catch (exc: any) {
+        logger.warning(`Run [${row.id}]: conversation summary not updated: ${exc?.message || exc}`);
       }
-    } catch (exc: any) {
-      logger.warning(`Run [${row.id}]: conversation summary not updated: ${exc?.message || exc}`);
-    }
+    });
+    this.summaries.set(conversationId, job);
+    void job.finally(() => {
+      if (this.summaries.get(conversationId) === job) this.summaries.delete(conversationId);
+    });
+    return job;
   }
 
   /** Earlier runs matching the words of `query`, best first: in the workspace, or everywhere with `allWorkspaces`. */

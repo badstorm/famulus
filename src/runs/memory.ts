@@ -77,12 +77,24 @@ previous summary and the latest exchange, write the new summary: who is involved
 decided, what is still open. At most 15 lines. Write only the summary, in the language of the conversation.`;
 
 /** The text the summarizer gets. */
-export function summaryInput(previous: string | null, prompt: string, answer: string): string {
+export function summaryInput(previous: string | null, prompt: string, answer: string, title?: string | null): string {
   return [
     `Previous summary:\n${previous?.trim() || '(none)'}`,
-    `Latest request:\n${prompt.slice(-6000)}`,
+    `Latest request${title?.trim() ? ` (${title.trim()})` : ''}:\n${prompt.slice(-6000)}`,
     `The agent's answer:\n${answer.slice(-4000)}`,
   ].join('\n\n');
+}
+
+/**
+ * The request fields that turn the model's reasoning off for a short internal completion (a summary), as the `ai`
+ * section says the server takes them: the chat template's enable_thinking flag. Nothing for other servers.
+ */
+export function noReasoningFields(ai: { openaiReasoning?: boolean; openaiThinkingFormat?: string }): Record<string, any> {
+  if (!ai.openaiReasoning) return {};
+  if (ai.openaiThinkingFormat === 'qwen-chat-template' || ai.openaiThinkingFormat === 'chat-template') {
+    return { chat_template_kwargs: { enable_thinking: false } };
+  }
+  return {};
 }
 
 export interface LocalModel {
@@ -92,7 +104,9 @@ export interface LocalModel {
 }
 
 /** One completion from the local OpenAI-compatible server, without the model's reasoning. */
-export async function completeLocal(model: LocalModel, system: string, text: string, maxTokens: number, timeoutMs: number): Promise<string> {
+export async function completeLocal(
+  model: LocalModel, system: string, text: string, maxTokens: number, timeoutMs: number, extra: Record<string, any> = {},
+): Promise<string> {
   const res = await fetch(`${model.openaiBaseUrl.replace(/\/+$/, '')}/chat/completions`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', ...(model.apiKey ? { authorization: `Bearer ${model.apiKey}` } : {}) },
@@ -101,6 +115,7 @@ export async function completeLocal(model: LocalModel, system: string, text: str
       messages: [{ role: 'system', content: system }, { role: 'user', content: text }],
       max_tokens: maxTokens,
       stream: false,
+      ...extra,
     }),
     signal: AbortSignal.timeout(timeoutMs),
   });
