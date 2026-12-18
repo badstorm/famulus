@@ -2,7 +2,7 @@ import { Config } from '../config';
 import { BaseAiClient } from '../types/ai';
 import { EventEmitter } from 'events';
 import { BaseModule, TaskRegistry, AiTask, ModuleContext, PipelineContext } from '../types/module';
-import { moduleInstances, orderByDependencies } from './module-loader';
+import { loadModuleSources, moduleInstances, orderByDependencies } from './module-loader';
 import { HarnessAiClient, NO_HARNESS } from '../ai/harness-client';
 import { AgentHarness } from '../types/harness';
 import { logger } from '../utils/logger';
@@ -39,6 +39,13 @@ export class FamulusAgent {
   private discoverModules(): void {
     const ordered = orderByDependencies(moduleInstances(this.config));
     const setups = new Map<string, Promise<void>>();
+    // Module tables are migrated by the database module's setup, which every module using ctx.db depends on.
+    const database: any = ordered.find((m) => m.name === 'database');
+    if (database?.moduleMigrations) {
+      for (const source of loadModuleSources(this.config)) {
+        if (source.migrationsDir && source.packageName) database.moduleMigrations.set(source.packageName, source.migrationsDir);
+      }
+    }
 
     for (const module of ordered) {
       try {
@@ -75,6 +82,7 @@ export class FamulusAgent {
 
   /** What modules receive in setup(). */
   get moduleContext(): ModuleContext {
+    const modules = this.modules;
     return {
       config: this.config,
       modules: this.modules,
@@ -82,6 +90,9 @@ export class FamulusAgent {
       events: this.events,
       runPipeline: (name, ctx) => this.runPipeline(name, ctx),
       agent: this,
+      get db() {
+        return (modules.get('database') as any)?.db ?? null;
+      },
     };
   }
 

@@ -1,9 +1,23 @@
-import { Pool } from 'pg';
-import { acquirePool, describeDb, releasePool } from '../db/pool';
-import { BaseModule, TaskRegistry } from '../types/module';
+import * as fs from 'fs';
+import * as path from 'path';
+import { and, desc, eq, inArray, lt, lte, sql } from 'drizzle-orm';
+import { affected, Db, dbFile, openDb } from '../db/sqlite';
+import { agentTasks, consultations } from '../db/schema';
+import { CORE_MIGRATIONS, runMigrations } from '../db/migrate';
+import { BaseModule } from '../types/module';
 import { logger } from '../utils/logger';
-import { ACTIVITY_REGISTRY, KIND_LLM, STATUS_DONE, STATUS_ERROR } from '../activity';
+import { dataDir } from '../utils/data-path';
+import { ACTIVITY_REGISTRY } from '../activity';
 import { WorkspaceRef } from '../types/workspace';
+
+/** What a trigger enqueues besides kind and reference. */
+export interface EnqueueOptions {
+  /** What the task needs, as the module's task reads it back (usually JSON). */
+  payload?: string;
+  workspace?: WorkspaceRef;
+}
+
+const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000);
 
 export class ProcessingStats {
   constructor(
@@ -21,28 +35,38 @@ export class ProcessingStats {
 
 export class DatabaseModule extends BaseModule {
   name = 'database';
-  description = 'Task queue, activity log and Web UI users (PostgreSQL, or embedded PGlite)';
-  // Always loaded: without processing.db_host the data goes to the embedded database.
+  description = 'Task queue and activity log, in the SQLite database of the data directory';
+  // Always loaded: every agent has its database.
   requiredConfig: string[] = [];
-  
-  private pool: Pool;
+
+  private close: (() => void) | null = null;
+  /** Drizzle on the agent's database; modules get it as ctx.db. */
+  db: Db = null as any;
   MAX_RETRIES = 5;
   PROCESSING_TIMEOUT_MINUTES = 10;
   TASK_MAX_RETRIES = 5;
   ACTIVITY_ROW_CAP = 5000;
 
-  constructor() {
-    super();
-    this.pool = null as any;
-  }
+  /** Migrations folders of the other modules, by module name: applied at setup, before those modules start. */
+  moduleMigrations = new Map<string, string>();
 
-  async setup(config: any): Promise<void> {
-    const pconf = config.processing;
-    logger.info(`Connecting to ${describeDb(pconf)}`);
-    this.pool = await acquirePool(pconf, 20);
+  async setup(): Promise<void> {
+    const file = dbFile();
+    const opened = openDb(file);
+    this.db = opened.db;
+    this.close = opened.close;
+    logger.info(`Database: ${file}`);
+    const legacy = path.join(dataDir(), 'db');
+    if (fs.existsSync(path.join(legacy, 'PG_VERSION'))) {
+      logger.warning(`Database: ${legacy} holds a Famulus 0.1 database (PGlite); it is not read, the agent starts with an empty queue`);
+    }
 
-    // ATTENZIONE: deve essere atteso, altrimenti il primo tick parte prima che le tabelle esistano e l'agente crasha a freddo.
-    await this.createTables();
+    // Before anything reads the database: the first tick must not run before the tables exist.
+    runMigrations(this.db, CORE_MIGRATIONS, 'core');
+    for (const [owner, folder] of this.moduleMigrations) {
+      runMigrations(this.db, folder, owner);
+      logger.info(`Database: migrations of [${owner}] applied`);
+    }
     await this.recoverOrphanedRuns();
     ACTIVITY_REGISTRY.setDb(this);
     logger.info('Database ready');
@@ -50,290 +74,168 @@ export class DatabaseModule extends BaseModule {
 
   // At start no 'running' task can really be running: a previous process died halfway.
   private async recoverOrphanedRuns(): Promise<void> {
-    const tasks = await this.query(
-      `UPDATE agent_tasks SET status='error', error_message='interrotto da un riavvio precedente', finished_at=NOW() WHERE status='running'`,
-    );
-    if (tasks.rowCount) logger.warning(`Database: ${tasks.rowCount} task 'running' orfani segnati come falliti dopo il riavvio`);
+    const res = await this.db.update(agentTasks)
+      .set({ status: 'error', errorMessage: 'interrupted by a restart', finishedAt: new Date() })
+      .where(eq(agentTasks.status, 'running'));
+    if (affected(res)) logger.warning(`Database: ${affected(res)} task(s) left running by a previous process marked as failed`);
   }
 
   teardown(): void {
-    releasePool(this.pool).catch((err) => logger.warning(`Database: close failed: ${err}`));
-    this.pool = null as any;
-  }
-
-  private async query(sql: string, params: any[] = []): Promise<any> {
-    const client = await this.pool.connect();
     try {
-      return await client.query(sql, params);
-    } finally {
-      client.release();
+      this.close?.();
+    } catch (err) {
+      logger.warning(`Database: close failed: ${err}`);
     }
+    this.close = null;
+    this.db = null as any;
   }
 
-  /** Esegui una query SQL arbitraria (placeholder Postgres $1, $2, ...), esposto per i moduli fork che gestiscono le proprie tabelle. */
-  async queryRaw(sql: string, params: any[] = []): Promise<any> {
-    return this.query(sql, params);
+  async enqueueTask(kind: string, reference: string, opts: EnqueueOptions = {}): Promise<number> {
+    const ws = opts.workspace;
+    const [row] = await this.db.insert(agentTasks).values({
+      kind,
+      reference,
+      payload: opts.payload ?? null,
+      workspaceProvider: ws?.provider ?? null,
+      workspaceProjectId: ws?.projectId == null ? null : String(ws.projectId),
+      workspaceId: ws?.workspaceId == null ? null : String(ws.workspaceId),
+      workspacePath: ws?.path ?? null,
+    }).returning({ id: agentTasks.id });
+    return row.id;
   }
 
-  /** Migrazione DDL/DML idempotente per moduli fork. */
-  async migrate(sql: string, params: any[] = []): Promise<any> {
-    return this.query(sql, params);
-  }
-
-  private async createTables(): Promise<void> {
-    const sql = `
-      CREATE TABLE IF NOT EXISTS processing_log (
-        id SERIAL PRIMARY KEY,
-        timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        level TEXT NOT NULL,
-        message TEXT NOT NULL,
-        details TEXT
-      );
-      
-      
-      CREATE TABLE IF NOT EXISTS agent_tasks (
-        id SERIAL PRIMARY KEY,
-        kind TEXT NOT NULL,
-        reference TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'pending',
-        email_uid INTEGER,
-        flow_id INTEGER,
-        payload TEXT,
-        error_message TEXT,
-        retry_count INTEGER NOT NULL DEFAULT 0,
-        progress TEXT,
-        workspace_provider TEXT,
-        workspace_project_id TEXT,
-        workspace_id TEXT,
-        workspace_path TEXT,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-        started_at TIMESTAMPTZ,
-        finished_at TIMESTAMPTZ
-      );
-      
-      CREATE INDEX IF NOT EXISTS idx_tasks_status ON agent_tasks(status);
-    `;
-    
-    await this.query(sql);
-    await this.query(`
-      ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS workspace_provider TEXT;
-      ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS workspace_project_id TEXT;
-      ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS workspace_id TEXT;
-      ALTER TABLE agent_tasks ADD COLUMN IF NOT EXISTS workspace_path TEXT;
-    `);
-    logger.info('Database tables created/verified');
-  }
-
-  async enqueueTask(
-    kind: string, 
-    reference: string, 
-    emailUid?: number, 
-    flowId?: number, 
-    payload?: string,
-    workspace?: WorkspaceRef
-  ): Promise<number> {
-    const result = await this.query(`
-      INSERT INTO agent_tasks
-        (kind, reference, email_uid, flow_id, payload, workspace_provider,
-         workspace_project_id, workspace_id, workspace_path)
-      VALUES ($1, $2, $3::int, $4::int, $5::text, $6, $7, $8, $9)
-      RETURNING id
-    `, [
-      kind, reference, emailUid, flowId, payload,
-      workspace?.provider ?? null,
-      workspace?.projectId == null ? null : String(workspace.projectId),
-      workspace?.workspaceId == null ? null : String(workspace.workspaceId),
-      workspace?.path ?? null,
-    ]);
-    return result.rows[0].id;
-  }
-
+  /** Marks one task as running (see ActivityRegistry.startRunning). */
   async dequeueTaskById(taskId: number): Promise<void> {
-    // Marca un task specifico come running (vedi ActivityRegistry.startRunning)
-    await this.query(`
-      UPDATE agent_tasks
-      SET status='running', started_at=NOW()
-      WHERE id=$1
-    `, [taskId]);
+    await this.db.update(agentTasks).set({ status: 'running', startedAt: new Date() }).where(eq(agentTasks.id, taskId));
   }
 
   async dequeueTask(): Promise<Record<string, any> | null> {
-    // Aggiorna task bloccati in running
-    await this.query(`
-      UPDATE agent_tasks 
-      SET status='error', error_message='timeout: bloccato in running', finished_at=NOW()
-      WHERE status='running' AND started_at < NOW() - INTERVAL '30 minutes'
-    `);
-    
-    const result = await this.query(`
-      UPDATE agent_tasks 
-      SET status='running', started_at=NOW()
-      WHERE id = (
-        SELECT id FROM agent_tasks 
-        WHERE status='pending' 
-        ORDER BY id LIMIT 1
-      )
-      RETURNING id, kind, reference, email_uid, flow_id, payload,
-        workspace_provider, workspace_project_id, workspace_id, workspace_path
-    `);
-    
-    if (result.rows.length === 0) return null;
-    
-    const row = result.rows[0];
+    await this.db.update(agentTasks)
+      .set({ status: 'error', errorMessage: 'timeout: stuck in running', finishedAt: new Date() })
+      .where(and(eq(agentTasks.status, 'running'), lt(agentTasks.startedAt, minutesAgo(30))));
+
+    const next = this.db.select({ id: agentTasks.id }).from(agentTasks)
+      .where(eq(agentTasks.status, 'pending')).orderBy(agentTasks.id).limit(1);
+    const [row] = await this.db.update(agentTasks)
+      .set({ status: 'running', startedAt: new Date() })
+      .where(eq(agentTasks.id, sql`(${next})`))
+      .returning();
+    if (!row) return null;
     return {
       id: row.id,
       kind: row.kind,
       reference: row.reference,
-      emailUid: row.email_uid,
-      flowId: row.flow_id,
       payload: row.payload,
-      workspace: row.workspace_path ? {
-        provider: row.workspace_provider || undefined,
-        projectId: row.workspace_project_id,
-        workspaceId: row.workspace_id,
-        path: row.workspace_path,
+      workspace: row.workspacePath ? {
+        provider: row.workspaceProvider || undefined,
+        projectId: row.workspaceProjectId,
+        workspaceId: row.workspaceId,
+        path: row.workspacePath,
       } : undefined,
     };
   }
 
   async setTaskWorkspace(taskId: number, workspace: WorkspaceRef): Promise<void> {
-    await this.query(`
-      UPDATE agent_tasks SET workspace_provider=$1, workspace_project_id=$2,
-        workspace_id=$3, workspace_path=$4 WHERE id=$5
-    `, [
-      workspace.provider ?? null,
-      workspace.projectId == null ? null : String(workspace.projectId),
-      workspace.workspaceId == null ? null : String(workspace.workspaceId),
-      workspace.path,
-      taskId,
-    ]);
+    await this.db.update(agentTasks).set({
+      workspaceProvider: workspace.provider ?? null,
+      workspaceProjectId: workspace.projectId == null ? null : String(workspace.projectId),
+      workspaceId: workspace.workspaceId == null ? null : String(workspace.workspaceId),
+      workspacePath: workspace.path,
+    }).where(eq(agentTasks.id, taskId));
   }
 
   async finishTask(taskId: number, status: string, error?: string): Promise<void> {
-    if (status === 'error') {
-      await this.query(`
-        UPDATE agent_tasks 
-        SET status=$1, error_message=$2, retry_count=retry_count+1, finished_at=NOW()
-        WHERE id=$3
-      `, [status, error, taskId]);
-    } else {
-      await this.query(`
-        UPDATE agent_tasks 
-        SET status=$1, error_message=NULL, finished_at=NOW()
-        WHERE id=$2
-      `, [status, taskId]);
-    }
+    await this.db.update(agentTasks).set(status === 'error'
+      ? { status, errorMessage: error ?? null, retryCount: sql`${agentTasks.retryCount} + 1`, finishedAt: new Date() }
+      : { status, errorMessage: null, finishedAt: new Date() },
+    ).where(eq(agentTasks.id, taskId));
   }
 
   async requeueFailedTasks(): Promise<number> {
-    const result = await this.query(`
-      UPDATE agent_tasks 
-      SET status='pending', started_at=NULL, finished_at=NULL
-      WHERE status='error' AND retry_count < $1
-    `, [this.TASK_MAX_RETRIES]);
-    return result.rowCount;
+    const res = await this.db.update(agentTasks).set({ status: 'pending', startedAt: null, finishedAt: null })
+      .where(and(eq(agentTasks.status, 'error'), lt(agentTasks.retryCount, this.TASK_MAX_RETRIES)));
+    return affected(res);
   }
 
   async pauseTask(taskId: number): Promise<boolean> {
-    const result = await this.query(`
-      UPDATE agent_tasks 
-      SET status='paused' 
-      WHERE id=$1 AND status IN ('pending','running')
-    `, [taskId]);
-    return result.rowCount > 0;
+    const res = await this.db.update(agentTasks).set({ status: 'paused' })
+      .where(and(eq(agentTasks.id, taskId), inArray(agentTasks.status, ['pending', 'running'])));
+    return affected(res) > 0;
   }
 
   async resumeTask(taskId: number): Promise<boolean> {
-    const result = await this.query(`
-      UPDATE agent_tasks 
-      SET status='pending', started_at=NULL, finished_at=NULL, error_message=NULL
-      WHERE id=$1 AND status='paused'
-    `, [taskId]);
-    return result.rowCount > 0;
+    const res = await this.db.update(agentTasks).set({ status: 'pending', startedAt: null, finishedAt: null, errorMessage: null })
+      .where(and(eq(agentTasks.id, taskId), eq(agentTasks.status, 'paused')));
+    return affected(res) > 0;
   }
 
   async isTaskPaused(taskId: number): Promise<boolean> {
-    const result = await this.query(
-      `SELECT status FROM agent_tasks WHERE id=$1`,
-      [taskId]
-    );
-    return result.rows.length > 0 && result.rows[0].status === 'paused';
+    const [row] = await this.db.select({ status: agentTasks.status }).from(agentTasks).where(eq(agentTasks.id, taskId));
+    return row?.status === 'paused';
   }
 
   async retryTask(taskId: number): Promise<boolean> {
-    const result = await this.query(`
-      UPDATE agent_tasks 
-      SET status='pending', started_at=NULL, finished_at=NULL, error_message=NULL, retry_count=0
-      WHERE id=$1 AND status='error'
-    `, [taskId]);
-    return result.rowCount > 0;
+    const res = await this.db.update(agentTasks)
+      .set({ status: 'pending', startedAt: null, finishedAt: null, errorMessage: null, retryCount: 0 })
+      .where(and(eq(agentTasks.id, taskId), eq(agentTasks.status, 'error')));
+    return affected(res) > 0;
   }
 
   async requeueTask(taskId: number): Promise<void> {
-    await this.query(`
-      UPDATE agent_tasks 
-      SET status='pending', started_at=NULL, finished_at=NULL, error_message=NULL
-      WHERE id=$1
-    `, [taskId]);
+    await this.db.update(agentTasks).set({ status: 'pending', startedAt: null, finishedAt: null, errorMessage: null })
+      .where(eq(agentTasks.id, taskId));
   }
 
   async loadRecentTasks(limit?: number): Promise<Record<string, any>[]> {
-    const result = await this.query(`
-      SELECT id, kind, reference, status, started_at, finished_at, progress, payload
-      FROM agent_tasks
-      ORDER BY COALESCE(started_at, created_at) DESC
-      LIMIT $1
-    `, [limit || this.ACTIVITY_ROW_CAP]);
-    
-    return result.rows.map((r: any) => ({
-      id: r.id,
-      kind: r.kind,
-      reference: r.reference,
-      status: r.status,
-      startedAt: r.started_at,
-      finishedAt: r.finished_at,
-      progress: r.progress,
-      payload: r.payload
-    }));
+    return this.db.select({
+      id: agentTasks.id,
+      kind: agentTasks.kind,
+      reference: agentTasks.reference,
+      status: agentTasks.status,
+      startedAt: agentTasks.startedAt,
+      finishedAt: agentTasks.finishedAt,
+      progress: agentTasks.progress,
+      payload: agentTasks.payload,
+    }).from(agentTasks)
+      .orderBy(desc(sql`COALESCE(${agentTasks.startedAt}, ${agentTasks.createdAt})`))
+      .limit(limit || this.ACTIVITY_ROW_CAP);
   }
 
   async hasRunningTasks(): Promise<boolean> {
-    const result = await this.query(
-      `SELECT 1 FROM agent_tasks WHERE status='running' LIMIT 1`
-    );
-    return result.rows.length > 0;
+    const rows = await this.db.select({ id: agentTasks.id }).from(agentTasks).where(eq(agentTasks.status, 'running')).limit(1);
+    return rows.length > 0;
   }
 
   async setTaskProgress(taskId: number, progress: string): Promise<void> {
-    await this.query(
-      `UPDATE agent_tasks SET progress=$1 WHERE id=$2`,
-      [progress, taskId]
-    );
+    await this.db.update(agentTasks).set({ progress }).where(eq(agentTasks.id, taskId));
   }
 
   // Task queue counters (pending / running / done / error).
   async getStats(): Promise<ProcessingStats> {
-    const result = await this.query(`SELECT status, COUNT(*)::int AS n FROM agent_tasks GROUP BY status`);
+    const rows = await this.db.select({ status: agentTasks.status, n: sql<number>`COUNT(*)` })
+      .from(agentTasks).groupBy(agentTasks.status);
     const counts: Record<string, number> = {};
-    for (const row of result.rows) counts[row.status] = row.n;
+    for (const row of rows) counts[row.status] = row.n;
     const total = Object.values(counts).reduce((sum, c) => sum + c, 0);
     return new ProcessingStats(total, counts['pending'] || 0, counts['running'] || 0, counts['done'] || 0, counts['error'] || 0);
   }
 
   // Deletes finished tasks older than `days`.
   async cleanupOldRecords(days: number): Promise<number> {
-    const result = await this.query(`
-      DELETE FROM agent_tasks
-      WHERE status IN ('done','error')
-      AND finished_at IS NOT NULL
-      AND finished_at < NOW() - ($1 * INTERVAL '1 day')
-    `, [days]);
-    return result.rowCount;
+    const res = await this.db.delete(agentTasks).where(and(
+      inArray(agentTasks.status, ['done', 'error']),
+      lte(agentTasks.finishedAt, minutesAgo(days * 24 * 60)),
+    ));
+    return affected(res);
   }
 
-  /** @deprecated The Actions page was removed (it never ran anything): always empty, kept for modules built before. */
-  async getActions(_triggerType?: string, _activeOnly: boolean = false): Promise<Record<string, any>[]> {
-    return [];
+  /** A cloud consultation, for the log of consultations. */
+  async recordConsultation(row: typeof consultations.$inferInsert): Promise<void> {
+    await this.db.insert(consultations).values(row);
+  }
+
+  async recentConsultations(limit = 50): Promise<(typeof consultations.$inferSelect)[]> {
+    return this.db.select().from(consultations).orderBy(desc(consultations.id)).limit(limit);
   }
 }
 

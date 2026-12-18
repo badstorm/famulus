@@ -38,6 +38,7 @@ WORKDIR /app
 COPY --chown=app:app --from=builder /build/package.json ./package.json
 COPY --chown=app:app --from=builder /build/dist ./dist
 COPY --chown=app:app --from=builder /build/node_modules ./node_modules
+COPY --chown=app:app drizzle ./drizzle
 COPY --chown=app:app tools ./tools
 COPY --chown=app:app skills ./skills-default
 COPY --chown=app:app piweb-plugins ./piweb-plugins

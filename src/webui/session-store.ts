@@ -2,7 +2,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { logger } from '../utils/logger';
-import { Pool } from 'pg';
 
 interface SessionData {
   [key: string]: any;
@@ -114,49 +113,5 @@ export class FileSessionStore {
     }
     this.save();
     callback?.();
-  }
-}
-
-/** Store PostgreSQL per le sessioni Fastify Web UI. */
-export class PostgresSessionStore {
-  constructor(private pool: Pool) {}
-
-  get(id: string, callback: (err: Error | null, session?: SessionData) => void): void {
-    this.pool.query('SELECT sess FROM webui_sessions WHERE sid = $1 AND expire > NOW()', [id])
-      .then((result) => callback(null, result.rowCount ? result.rows[0].sess : undefined))
-      .catch((err) => callback(err));
-  }
-
-  set(id: string, session: SessionData, callback: (err?: Error | null) => void): void {
-    const expire = expiryOf(session);
-    this.pool.query(
-      `INSERT INTO webui_sessions (sid, sess, expire) VALUES ($1, $2, $3)
-       ON CONFLICT (sid) DO UPDATE SET sess = EXCLUDED.sess, expire = EXCLUDED.expire`,
-      [id, session, expire]
-    ).then(() => callback()).catch((err) => callback(err));
-  }
-
-  // Atomic: the row is written only if it still holds the expected generation.
-  compareAndSet(id: string, expectedGeneration: string, session: SessionData, callback: (err?: Error | null) => void): void {
-    this.pool.query(
-      `UPDATE webui_sessions SET sess = $2, expire = $3
-       WHERE sid = $1 AND expire > NOW()
-       AND COALESCE(sess->'__fastifySessionMetadata'->>'generation', sid) = $4`,
-      [id, session, expiryOf(session), expectedGeneration]
-    ).then((result) => callback(result.rowCount ? null : changedError())).catch((err) => callback(err));
-  }
-
-  destroy(id: string, callback: (err?: Error | null) => void): void {
-    this.pool.query('DELETE FROM webui_sessions WHERE sid = $1', [id])
-      .then(() => callback()).catch((err) => callback(err));
-  }
-
-  touch(id: string, session: SessionData, callback: (err?: Error | null) => void): void {
-    this.set(id, session, callback);
-  }
-
-  flush(callback?: () => void): void {
-    this.pool.query('DELETE FROM webui_sessions')
-      .then(() => callback?.()).catch((err) => logger.warning(`Session store PostgreSQL: flush fallito: ${err}`));
   }
 }

@@ -96,7 +96,6 @@ export class ConsultService {
   private sentAt: number[] = [];
   private perSession = new Map<string, number>();
   private observers = new Set<ConsultObserver>();
-  private tableReady = false;
   /** Set by the owner (e.g. from a chat module): consultations are refused while paused. */
   paused = false;
 
@@ -239,42 +238,21 @@ export class ConsultService {
 
   private async record(event: ConsultEvent): Promise<void> {
     const db = ACTIVITY_REGISTRY.getDb();
-    if (!db) return;
+    if (!db?.recordConsultation) return;
     try {
-      await this.ensureTable(db);
-      await db.queryRaw(
-        'INSERT INTO consultations (source, session, status, question, reasons, answer, model) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-        [event.source, event.session || null, event.result.status, event.question,
-          event.result.reasons?.join('; ') || null, event.result.answer || null, this.cloudModel],
-      );
+      await db.recordConsultation({
+        source: event.source, session: event.session || null, status: event.result.status, question: event.question,
+        reasons: event.result.reasons?.join('; ') || null, answer: event.result.answer || null, model: this.cloudModel,
+      });
     } catch (exc: any) {
       logger.warning(`consult: log not saved: ${exc?.message || exc}`);
     }
   }
 
-  private async ensureTable(db: any): Promise<void> {
-    if (this.tableReady) return;
-    await db.migrate(`CREATE TABLE IF NOT EXISTS consultations (
-      id SERIAL PRIMARY KEY,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-      source TEXT NOT NULL,
-      session TEXT,
-      status TEXT NOT NULL,
-      question TEXT NOT NULL,
-      reasons TEXT,
-      answer TEXT,
-      model TEXT
-    )`);
-    this.tableReady = true;
-  }
-
-  /** Last consultations, newest first (Web UI). */
+  /** Last consultations, newest first. */
   async recent(limit = 50): Promise<any[]> {
     const db = ACTIVITY_REGISTRY.getDb();
-    if (!db) return [];
-    await this.ensureTable(db);
-    const res = await db.queryRaw('SELECT * FROM consultations ORDER BY id DESC LIMIT $1', [limit]);
-    return res.rows || [];
+    return db?.recentConsultations ? db.recentConsultations(limit) : [];
   }
 }
 

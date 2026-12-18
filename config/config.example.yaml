@@ -40,15 +40,9 @@ ai:
 log:
   level: "info"
 
-# State, queue and Web UI users. Without db_host: the embedded database (PGlite) in /data/db.
-# Set db_host for an external PostgreSQL (several agents sharing one server).
+# The agent loop. Queue and activity live in the agent's SQLite database, /data/famulus.db.
 processing:
   poll_interval_seconds: 300
-  db_host: ""
-  db_port: 5432
-  db_name: "famulus"
-  db_user: "famulus"
-  db_password: ""      # better: DB_PASSWORD
 
 webui:
   enabled: true

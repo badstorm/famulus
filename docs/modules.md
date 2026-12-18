@@ -25,6 +25,24 @@ peer dependency that always resolves to the running core.
 Skills go to every agent project, tools are linked into `/app/tools`, views join the Web UI templates and static
 files are served under `/static/modules/<name>/`. `famulus new module` starts one with all of this in place.
 
+## Tables of a module
+
+A module that keeps data declares its tables with [Drizzle](https://orm.drizzle.team) and ships their migrations:
+
+1. the schema in the module (`src/schema.ts`, `sqliteTable(...)` from `drizzle-orm/sqlite-core`), and a `drizzle.config.ts`
+   with `dialect: 'sqlite'` and `out: './drizzle'`;
+2. `npx drizzle-kit generate --name <change>` after every change of the schema; the `drizzle/` folder goes in the
+   package (`files`) and in `package.json`: `"famulus": { "module": "dist/index.js", "migrations": "drizzle" }`;
+3. `dependsOn: ['database']`, then `ctx.db` in `setup()` is the Drizzle instance:
+   `await ctx.db.insert(notes).values({ text })`.
+
+The core applies a module's migrations when the database starts, before the module's setup, and records them in a
+table of their own (`__migrations_<package name>`), so the numbering of a module never collides with the core's or
+another module's. The database is the agent's SQLite file (`/data/famulus.db`).
+
+Tasks go in the queue with `ctx.modules.get('database').enqueueTask(kind, reference, { payload, workspace })`; what
+the task needs (an email UID, a record id) goes in its payload.
+
 ## An agent harness
 
 The core runs every prompt through an agent harness and names none: a module provides one as its `harness`

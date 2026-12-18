@@ -30,12 +30,6 @@ export interface AiConfig {
 
 export interface ProcessingConfig {
   pollIntervalSeconds: number;
-  /** Empty: the embedded database (PGlite) under DATA_DIR/db. */
-  dbHost: string;
-  dbPort: number;
-  dbName: string;
-  dbUser: string;
-  dbPassword: string;
 }
 
 export interface Config {
@@ -76,7 +70,7 @@ export class ConfigLoader {
       const config = this.parseConfig(data);
 
       // Override ambiente (stessa logica di loadWithEnv)
-      this.applyDbEnvOverrides(config);
+      this.applyProcessingEnvOverrides(config);
 
       return config;
     } catch (err) {
@@ -92,34 +86,14 @@ export class ConfigLoader {
     if (process.env.OPENAI_API_KEY) config.ai.apiKey = process.env.OPENAI_API_KEY;
     if (process.env.AI_API_KEY) config.ai.apiKey = process.env.AI_API_KEY;
     
-    this.applyDbEnvOverrides(config);
+    this.applyProcessingEnvOverrides(config);
 
     return config;
   }
 
-  // Override delle variabili d'ambiente per la sezione processing: DB_HOST abilita l'override (creando la sezione se assente).
-  private static applyDbEnvOverrides(config: Config): void {
-    if (!process.env.DB_HOST) return;
-
-    if (!config.processing) {
-      config.processing = {
-        pollIntervalSeconds: parseInt(process.env.POLL_INTERVAL_SECONDS || '300', 10),
-        dbHost: process.env.DB_HOST,
-        dbPort: parseInt(process.env.DB_PORT || '5432', 10),
-        dbName: process.env.DB_NAME || 'famulus',
-        dbUser: process.env.DB_USER || 'famulus',
-        dbPassword: process.env.DB_PASSWORD || ''
-      };
-      return;
-    }
-
-    const p = config.processing;
-    p.dbHost = process.env.DB_HOST;
-    p.dbPort = parseInt(process.env.DB_PORT || p.dbPort.toString(), 10);
-    if (process.env.DB_NAME) p.dbName = process.env.DB_NAME;
-    if (process.env.DB_USER) p.dbUser = process.env.DB_USER;
-    if (process.env.DB_PASSWORD !== undefined) p.dbPassword = process.env.DB_PASSWORD;
-    if (process.env.POLL_INTERVAL_SECONDS) p.pollIntervalSeconds = parseInt(process.env.POLL_INTERVAL_SECONDS, 10);
+  // POLL_INTERVAL_SECONDS overrides processing.poll_interval_seconds.
+  private static applyProcessingEnvOverrides(config: Config): void {
+    if (process.env.POLL_INTERVAL_SECONDS && config.processing) config.processing.pollIntervalSeconds = parseInt(process.env.POLL_INTERVAL_SECONDS, 10);
   }
 
   private static parseConfig(data: any): Config {
@@ -151,11 +125,6 @@ export class ConfigLoader {
       // Always present: there is always a database, and tasks with requiredConfig ['processing'] count on it.
       processing: {
         pollIntervalSeconds: processingRaw?.poll_interval_seconds || 300,
-        dbHost: String(processingRaw?.db_host || '').trim(),
-        dbPort: processingRaw?.db_port || 5432,
-        dbName: processingRaw?.db_name || 'famulus',
-        dbUser: processingRaw?.db_user || 'famulus',
-        dbPassword: processingRaw?.db_password || ''
       },
       extra: Object.keys(data).filter(key => 
         !['ai', 'processing', 'log'].includes(key)
