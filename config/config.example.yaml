@@ -8,10 +8,9 @@ ai:
   engine: "malleus"
   # The harness registers this model at start (no model catalog file); restart after a change.
   openai_base_url: "http://malleus:8090/v1"
-  openai_provider_id: "malleus"   # no "/"
   openai_model_id: ""             # as listed by the server's /v1/models
   openai_model_display_name: ""
-  model_name: ""                  # "<openai_provider_id>/<openai_model_id>"
+  # The harness provider id and model reference follow the engine and openai_model_id.
   api_key: ""                     # only if the server asks for one (or OPENAI_API_KEY)
   default_system_prompt: |
     You are an AI agent working for a company. Be accurate, say what you did and

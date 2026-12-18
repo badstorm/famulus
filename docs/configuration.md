@@ -7,7 +7,7 @@ documents every key of the core). The CLI and the [client API](api.md) edit it o
 
 | section | what it sets |
 |---|---|
-| `ai` | the agent harness (`provider`, when there are several), the model server and the model (`openai_base_url`, `openai_provider_id`, `openai_model_id`, and optionally `openai_context_window`, `openai_supports_images`, `openai_max_tokens`, `openai_reasoning`, ...), the system prompt, the language; `ai.cloud` for [cloud consult](cloud-consult.md) |
+| `ai` | the agent harness (`provider`, when there are several), the model server and the model (`engine` malleus or openai, `openai_base_url`, `openai_model_id`, and optionally `openai_context_window`, `openai_supports_images`, `openai_max_tokens`, `openai_reasoning`, ...). The harness provider id (`malleus` or `openai`) and the model reference (`<provider>/<model id>`) are derived automatically, the system prompt, the language; `ai.cloud` for [cloud consult](cloud-consult.md) |
 | `identity` | who the agent is and for whom it works: `name` (default Famulus), `owner`, `owner_email`. The agent writes and signs as `name`, on the owner's behalf, never as the person it answers. |
 | the harness's id (`pi`) | the harness's own settings, e.g. the timeouts of [`@duckpage/famulus-pi`](https://github.com/duckpage/famulus-pi/blob/main/docs/usage.md#settings) |
 | `processing` | the poll interval of the agent loop (`POLL_INTERVAL_SECONDS`) |
