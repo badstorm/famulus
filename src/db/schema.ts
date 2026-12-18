@@ -119,6 +119,18 @@ export const ownerRequests = sqliteTable('owner_requests', {
   answeredAt: time('answered_at'),
 }, (t) => [index('idx_owner_requests_status').on(t.status)]);
 
+/** An update for the owner, from a module or the agent, saved so every client can show it. */
+export const notifications = sqliteTable('notifications', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  createdAt: time('created_at').notNull().$defaultFn(now),
+  text: text('text').notNull(),
+  /** Who sent it: a module's name, or "agent" for notify_owner. */
+  source: text('source').notNull(),
+  /** The run it comes from, when there is one. */
+  runId: integer('run_id').references(() => runs.id, { onDelete: 'set null' }),
+  readAt: time('read_at'),
+}, (t) => [index('idx_notifications_unread').on(t.readAt)]);
+
 /** A client's access to the API (#20): one per device, only the token's hash is kept. */
 export const apiTokens = sqliteTable('api_tokens', {
   id: integer('id').primaryKey({ autoIncrement: true }),

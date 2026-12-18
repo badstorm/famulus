@@ -57,6 +57,8 @@ export interface RunServiceOptions {
   systemPrompt?: () => string;
   /** One completion of the local model (system, text → answer), for the conversations' summaries. */
   complete?: (system: string, text: string) => Promise<string>;
+  /** Saves a notification from the agent's notify_owner tool. */
+  notify?: (input: { text: string; runId: number }) => Promise<unknown>;
 }
 
 /** At most `size` holders; waiters (runs that come back from a question) go before new runs. */
@@ -732,6 +734,25 @@ export class RunService {
         required: ['questions'],
       },
       execute: (args, signal) => this.ask(row, live, args, signal),
+    }, {
+      name: 'notify_owner',
+      description: 'Send the owner a short update on what you are doing or what you found, while you work: it reaches '
+        + 'them on every client. Use it for progress worth knowing (a long task, a result ready), not for questions: '
+        + 'for those use ask_owner.',
+      parameters: {
+        type: 'object',
+        properties: {
+          text: { type: 'string', description: 'The update to the owner, a few lines at most' },
+        },
+        required: ['text'],
+      },
+      execute: async (args) => {
+        const text = String(args?.text || '').trim();
+        if (!text) return 'Write the update.';
+        if (!this.opts.notify) return 'Notifications are not available.';
+        await this.opts.notify({ text, runId: row.id });
+        return 'Notified the owner.';
+      },
     }, {
       name: 'search_history',
       description: 'Search the earlier work by words (names, subjects, codes): you get the matching requests, when '

@@ -36,6 +36,7 @@ curl -s localhost:3000/api/v1/status -H "Authorization: Bearer $TOKEN"
 | `GET /runs/<id>` → `written`, `GET /files/recent` | the files a run wrote (modified in its workspace between its creation and its end; not hidden ones, not the workspace's memory); the files the latest runs wrote, newest first |
 | `GET /workspaces/<id>/files?path=`, `GET /workspaces/<id>/files/<path>` | a folder of a workspace; downloading one file. Nothing outside the workspace (also through a symlink), nothing hidden |
 | `GET /requests`, `POST /requests/<id>/answer` | the agent's questions, and answering them like the chat does |
+| `GET /notifications`, `POST /notifications/<id>/read`, `POST /notifications/read-all` | the owner's updates from modules and the agent (`notify_owner`), newest first, with the unread count; marking them read |
 | `GET /events` | live events (server-sent events) |
 | `GET /model` | the model server and model; with Malleus, whether the model is loaded and what it can do |
 | `GET /modules`, `POST /modules/<name>/actions/<action>` | the modules with their health, config section and [actions](modules.md#config-and-actions); running an action |
@@ -47,7 +48,8 @@ curl -s localhost:3000/api/v1/status -H "Authorization: Bearer $TOKEN"
 ## Live events
 
 `GET /api/v1/events` is a stream of server-sent events: `run.queued`, `run.started`, `run.text` (the agent's text as it
-writes), `run.tool`, `run.request` (a question for the owner), `run.finished`, `request.answered`. `run.queued`, `run.started`
+writes), `run.tool`, `run.request` (a question for the owner), `run.finished`, `request.answered`, `notification` (an
+update for the owner). `run.queued`, `run.started`
 and `run.finished` carry the run and its `summary`, the same row as `GET /runs?view=summary`, so a list updates without
 another call. A comment every
 25 seconds keeps the connection open through proxies. A browser's `EventSource`, which cannot set headers, passes the

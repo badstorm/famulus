@@ -25,6 +25,7 @@ const Fastify = require('fastify');
 const yaml = require('js-yaml');
 const { DatabaseModule } = require('../dist/modules/database');
 const { RunService } = require('../dist/runs/service');
+const { NotificationService } = require('../dist/notifications/service');
 const { parseRunsConfig } = require('../dist/runs/types');
 const { apiRoutes } = require('../dist/api/routes');
 const { maskSecrets } = require('../dist/config/sections');
@@ -50,6 +51,10 @@ const harness = {
         if (text === 'ask') {
           const tool = opts.tools.find((t: any) => t.name === 'ask_owner');
           return tool.execute({ questions: [{ id: 'q', question: 'Go on?', options: [{ value: 'y', label: 'Yes' }] }] }, new AbortController().signal);
+        }
+        if (text === 'notify') {
+          const tool = opts.tools.find((t: any) => t.name === 'notify_owner');
+          return tool.execute({ text: 'Halfway through' }, new AbortController().signal);
         }
         return `Done: ${text}`;
       },
@@ -93,6 +98,7 @@ let app: any;
 let database: any;
 let events: EventEmitter;
 let runs: any;
+let notifications: any;
 const routes: string[] = [];
 let token = '';
 
@@ -104,15 +110,17 @@ test.before(async () => {
   database = new DatabaseModule();
   await database.setup({});
   events = new EventEmitter();
+  notifications = new NotificationService({ db: () => database.db, dbReady: async () => {}, events });
   runs = new RunService({
     db: () => database.db, dbReady: async () => {}, allReady: async () => {}, harness: async () => harness,
     events, config: parseRunsConfig({}, path.join(root, 'workspaces')),
+    notify: (input: any) => notifications.send({ ...input, source: 'agent' }),
   });
   app = Fastify();
   app.addHook('onRoute', (r: any) => {
     for (const m of [].concat(r.method)) if (m !== 'HEAD') routes.push(`${String(m).toUpperCase()} ${r.url}`);
   });
-  const agent = { runs, modules: new Map<string, any>([['database', database], ['mail', mailModule]]), config: { ai: { modelName: 'local/m' } }, events, harness };
+  const agent = { runs, notifications, modules: new Map<string, any>([['database', database], ['mail', mailModule]]), config: { ai: { modelName: 'local/m' } }, events, harness };
   await app.register(apiRoutes, { prefix: '/api/v1', agent, configPath, restart: () => restarts.push(Date.now()) });
   await app.ready();
 });
@@ -382,6 +390,40 @@ test('a revoked token is refused', async () => {
   assert.equal((await call('DELETE', `/tokens/${second.id}`)).statusCode, 200);
   assert.equal((await call('GET', '/status', undefined, second.token)).statusCode, 401);
   assert.equal((await call('DELETE', `/tokens/${second.id}`)).statusCode, 404);
+});
+
+test('notifications: saved, listed with unread, read, read-all, and sent by the agent with its run', async () => {
+  const seen: any[] = [];
+  const listener = (payload: any) => seen.push(payload.notification);
+  events.on('notification', listener);
+  const first = await notifications.send({ text: 'Order 42 imported', source: 'odoo' });
+  const second = await notifications.send({ text: 'Downloading: 1/2', source: 'downloader' });
+  events.off('notification', listener);
+  assert.deepEqual(seen.map((n: any) => n.id), [first.id, second.id]);
+
+  let feed = (await call('GET', '/notifications')).json();
+  assert.deepEqual(feed.notifications.map((n: any) => n.text), ['Downloading: 1/2', 'Order 42 imported']);
+  assert.deepEqual(feed.notifications.map((n: any) => n.source), ['downloader', 'odoo']);
+  assert.equal(feed.unread, 2);
+
+  const read = await call('POST', `/notifications/${first.id}/read`);
+  assert.equal(read.statusCode, 200);
+  assert.equal(read.json().notification.text, 'Order 42 imported');
+  assert.ok(read.json().notification.readAt);
+  assert.equal((await call('POST', '/notifications/9999/read')).statusCode, 404);
+  feed = (await call('GET', '/notifications')).json();
+  assert.equal(feed.unread, 1, 'reading one leaves the other unread');
+
+  const older = (await call('GET', `/notifications?before=${second.id}`)).json().notifications;
+  assert.deepEqual(older.map((n: any) => n.id), [first.id]);
+  assert.equal((await call('POST', '/notifications/read-all')).json().read, 1);
+  assert.equal((await call('GET', '/notifications')).json().unread, 0);
+  assert.equal((await call('POST', '/notifications/read-all')).json().read, 0);
+
+  const { id } = (await call('POST', '/runs', { workspace: 'api:notify', prompt: 'notify' })).json();
+  await runs.wait(id);
+  const ofRun = (await call('GET', `/notifications?run_id=${id}`)).json().notifications;
+  assert.deepEqual(ofRun.map((n: any) => [n.text, n.source, n.runId]), [['Halfway through', 'agent', id]]);
 });
 
 test('docs/openapi.yaml lists exactly the routes of the API', () => {

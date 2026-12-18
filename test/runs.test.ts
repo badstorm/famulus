@@ -128,7 +128,7 @@ test('a run executes in its workspace, records its events and reaches its origin
     assert.equal(run.answer, 'All done.');
     assert.equal(run.ref, 'uid-7');
     assert.equal(fake.opened[0].cwd, run.workspace.path);
-    assert.deepEqual(fake.opened[0].tools.map((t: any) => t.name), ['ask_owner', 'search_history'], 'consult_cloud only when the cloud is configured');
+    assert.deepEqual(fake.opened[0].tools.map((t: any) => t.name), ['ask_owner', 'notify_owner', 'search_history'], 'consult_cloud only when the cloud is configured');
     assert.deepEqual((await runs.events(id)).map((e: any) => e.type), ['prompt', 'tool_start', 'tool_end', 'message', 'end']);
     assert.deepEqual(seen, ['run.queued', 'run.started', 'run.text', 'run.tool', 'run.tool', 'run.finished']);
     await sleep(20);

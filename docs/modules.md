@@ -192,6 +192,19 @@ A module that only needs an answer calls `ctx.ai.analyze(prompt, { cwd })`: each
 agent starts, logs that none is installed, and every prompt fails with the same message.
 [`@duckpage/famulus-pi`](https://github.com/duckpage/famulus-pi) is the reference implementation.
 
+## Notifications to the owner
+
+Modules send short updates with `ctx.notify(text, { runId? })`: they are saved (the latest of `GET /notifications`) and
+emitted on the bus as `notification` (`{ notification }`), so the app and any module that forwards them (a chat, an
+email) see them. `runId` ties the update to a run when it comes from one.
+
+```ts
+await ctx.notify(`Downloading ${title}: episode ${i}/${n}`);
+```
+
+The agent sends its own updates with the core tool `notify_owner` while it works; they are saved with the run's id.
+Do not use notifications for questions or approvals: those are the owner's requests below.
+
 ## Cloud consultations
 
 The core exports `CONSULT`, the [cloud consult](cloud-consult.md) service. A module can observe every
