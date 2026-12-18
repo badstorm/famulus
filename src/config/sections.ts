@@ -3,6 +3,7 @@
 // Secrets are marked `writeOnly: true`: they are masked when read, and a masked value written back keeps the stored one.
 import * as fs from 'fs';
 import type { BaseModule, JsonSchema, ModuleConfigSection } from '../types/module';
+import { THINKING_LEVELS } from '../types/harness';
 
 const Ajv2020 = require('ajv/dist/2020');
 
@@ -13,8 +14,6 @@ const str = (title: string, extra: JsonSchema = {}): JsonSchema => ({ type: 'str
 const int = (title: string, extra: JsonSchema = {}): JsonSchema => ({ type: 'integer', minimum: 0, title, ...extra });
 const bool = (title: string, extra: JsonSchema = {}): JsonSchema => ({ type: 'boolean', title, ...extra });
 const secret = (title: string, extra: JsonSchema = {}): JsonSchema => str(title, { writeOnly: true, ...extra });
-
-const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'];
 
 export const CORE_SECTIONS: ModuleConfigSection[] = [
   {
@@ -42,7 +41,7 @@ export const CORE_SECTIONS: ModuleConfigSection[] = [
         openai_supports_images: bool('The model reads images'),
         openai_reasoning: bool('The model reasons'),
         openai_thinking_format: str('Thinking format', { examples: ['openai', 'qwen-chat-template'] }),
-        openai_thinking_level: str('Thinking level', { enum: THINKING_LEVELS, default: 'medium' }),
+        openai_thinking_level: str('Thinking level', { enum: [...THINKING_LEVELS], default: 'medium' }),
         openai_thinking_level_map: {
           type: 'object', title: 'Thinking level map', description: "The server's value for each level",
           additionalProperties: { type: 'string' },

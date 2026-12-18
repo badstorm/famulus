@@ -57,6 +57,13 @@
       "when": 1797619503468,
       "tag": "0007_notifications",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797636866843,
+      "tag": "0008_run_thinking_level",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,9 @@
 // The agent harness contract: the core runs sessions through it and knows no coding agent by name.
 
+/** The reasoning levels a harness understands; `off` turns thinking off. */
+export const THINKING_LEVELS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh'] as const;
+export type ThinkingLevel = (typeof THINKING_LEVELS)[number];
+
 /** What the core hands a harness before its first session. */
 export interface HarnessContext {
   /** The `ai` section: model server, model, key, thinking level. */
@@ -62,6 +66,8 @@ export interface HarnessSessionOptions {
   tools?: HarnessTool[];
   /** Continue an earlier session: the `resumeRef` it had. Missing or unknown: a new session. */
   resume?: string;
+  /** Overrides the instance's thinking level for this session (e.g. `off` for a translation). */
+  thinkingLevel?: ThinkingLevel;
 }
 
 /** A conversation with the agent in one working directory. */

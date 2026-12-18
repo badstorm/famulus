@@ -62,6 +62,8 @@ export const runs = sqliteTable('runs', {
   attachments: text('attachments'),
   /** Continue the conversation's harness session instead of starting one. */
   continueSession: integer('continue_session', { mode: 'boolean' }).notNull().default(false),
+  /** Overrides the instance's thinking level for this run's session (null = the `ai` setting). */
+  thinkingLevel: text('thinking_level'),
   /** A harness session to continue (the run an owner's answer resumes after a restart). */
   resume: text('resume'),
   parentRunId: integer('parent_run_id'),

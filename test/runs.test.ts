@@ -179,6 +179,25 @@ test('with max_parallel 1 runs go one at a time; a conversation never runs twice
   }
 });
 
+test('a run can override the thinking level for its own session, leaving other runs on the global setting', async () => {
+  const db = await openDb();
+  const { runs, fake } = service(db, async () => 'ok');
+  try {
+    const off = await runs.request({ workspace: 'w', prompt: 'translate', origin: 't', thinkingLevel: 'off' });
+    const normal = await runs.request({ workspace: 'w', prompt: 'work', origin: 't' });
+    await runs.wait(off);
+    await runs.wait(normal);
+    assert.equal(fake.opened[0].thinkingLevel, 'off');
+    assert.equal(fake.opened[1].thinkingLevel, undefined);
+    await assert.rejects(
+      runs.request({ workspace: 'w', prompt: 'bad', origin: 't', thinkingLevel: 'huge' as any }),
+      /invalid thinkingLevel/,
+    );
+  } finally {
+    db.teardown();
+  }
+});
+
 test('a run continuing its conversation resumes the harness session of the previous run', async () => {
   const db = await openDb();
   const { runs, fake } = service(db, async () => 'ok');

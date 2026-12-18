@@ -1,6 +1,6 @@
 // What modules see of workspaces, conversations, runs and owner requests.
 import * as path from 'path';
-import type { HarnessAttachment } from '../types/harness';
+import type { HarnessAttachment, ThinkingLevel } from '../types/harness';
 import { dataDir } from '../utils/data-path';
 
 /** queued → running → (waiting_owner →) done | error | interrupted */
@@ -39,6 +39,8 @@ export interface RunRequest {
   ref?: string;
   /** Continue the conversation's harness session (chat), instead of a new session (email). */
   continueSession?: boolean;
+  /** Overrides the instance's thinking level for this run's session; missing = the `ai` setting. */
+  thinkingLevel?: ThinkingLevel;
   /** What arrived, in a few words (e.g. "Email from Rossi: order 42"): for history.md and the search. */
   title?: string;
   /** Where the run's files are, relative to the workspace (e.g. the email's folder). */

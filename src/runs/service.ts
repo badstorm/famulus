@@ -6,7 +6,7 @@ import { EventEmitter } from 'events';
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, notInArray, or, sql } from 'drizzle-orm';
 import { affected, Db } from '../db/sqlite';
 import { conversations, ownerRequests, runEvents, runs, workspaces } from '../db/schema';
-import type { AgentHarness, HarnessAttachment, HarnessEvent, HarnessSession, HarnessTool } from '../types/harness';
+import { THINKING_LEVELS, type AgentHarness, type HarnessAttachment, type HarnessEvent, type HarnessSession, type HarnessTool, type ThinkingLevel } from '../types/harness';
 import { CONSULT } from '../consult/consult';
 import { logger } from '../utils/logger';
 import { Conversations, toWorkspace, Workspaces } from './workspaces';
@@ -235,10 +235,14 @@ export class RunService {
     if (!workspace?.id) throw new Error('a run needs a workspace');
     if (!String(req.prompt || '').trim()) throw new Error('a run needs a prompt');
     if (!String(req.origin || '').trim()) throw new Error('a run needs an origin');
+    if (req.thinkingLevel !== undefined && !THINKING_LEVELS.includes(req.thinkingLevel)) {
+      throw new Error(`invalid thinkingLevel: ${req.thinkingLevel}`);
+    }
     const conversationId = req.conversation == null ? null : typeof req.conversation === 'number' ? req.conversation : req.conversation.id;
     return this.queue({
       workspaceId: workspace.id, conversationId, origin: req.origin, ref: req.ref ?? null, prompt: req.prompt,
       attachments: req.attachments?.length ? JSON.stringify(req.attachments) : null, continueSession: req.continueSession === true,
+      thinkingLevel: req.thinkingLevel ?? null,
       title: req.title?.trim() || null, files: req.files?.trim() || null, memory: req.memory !== false,
       requester: req.requester?.trim() || null, principal: req.principal?.trim() || 'owner',
       answerFile: req.answerFile?.trim() || null,
@@ -503,6 +507,7 @@ export class RunService {
       const harness = await this.opts.harness();
       const session = await harness.openSession({
         cwd: workspace.path, tools: this.tools(row, live), resume, ...(systemPrompt ? { systemPrompt } : {}),
+        ...(row.thinkingLevel ? { thinkingLevel: row.thinkingLevel as ThinkingLevel } : {}),
       });
       live.session = session;
       harnessRef = session.resumeRef || null;
