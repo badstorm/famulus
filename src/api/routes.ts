@@ -10,6 +10,7 @@ import { configSections, keepSecrets, maskSecrets, readConfigFile, validateSecti
 import { scheduleRestart } from '../server/restart';
 import { engineOf, fetchModelInfo } from '../ai/malleus';
 import { instanceIdentity } from '../owner/identity';
+import { moduleInstances } from '../core/module-loader';
 import { HISTORY_FILE, NOTES_FILE } from '../runs/memory';
 import { loadSkillsFromDir, userSkillsDir } from '../utils/skills';
 import { logger } from '../utils/logger';
@@ -295,13 +296,24 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
 
   // --- modules and their actions ---
 
-  const sections = () => configSections(agent.modules.values());
+  // Every installed module, loaded or off: an off module (its section missing) is configured to turn it on.
+  const installed = (): any[] => {
+    const all = new Map<string, any>(agent.modules);
+    try {
+      for (const m of moduleInstances(agent.config)) if (!all.has(m.name)) all.set(m.name, m);
+    } catch (exc: any) {
+      logger.warning(`api: installed modules not listed: ${exc?.message || exc}`);
+    }
+    return Array.from(all.values());
+  };
+  const sections = () => configSections(installed());
 
   app.get('/modules', async () => ({
-    modules: Array.from(agent.modules.values()).map((m: any) => ({
+    modules: installed().map((m: any) => ({
       name: m.name,
       description: m.description,
-      health: healthOf(m),
+      loaded: agent.modules.has(m.name),
+      health: agent.modules.has(m.name) ? healthOf(m) : { state: 'off', message: 'not loaded: its config section is missing or incomplete' },
       configSection: m.configSection?.section ?? null,
       actions: Object.entries(m.actions || {}).map(([name, a]: [string, any]) => ({
         name, title: a.title, description: a.description ?? null, input: a.input ?? null,
@@ -311,7 +323,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiOptions): Promise
 
   app.post('/modules/:name/actions/:action', async (request) => {
     const { name, action } = request.params as any;
-    const module: any = agent.modules.get(String(name));
+    const module: any = installed().find((m) => m.name === String(name));
     if (!module) throw notFound(`module ${name}`);
     const act = module.actions?.[String(action)];
     if (!act) throw notFound(`action ${action} of module ${name}`);
