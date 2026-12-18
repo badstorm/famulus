@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as dotenv from 'dotenv';
 import { CloudConfig, parseCloudConfig } from '../consult/consult';
+import { engineOf, MALLEUS_PROVIDER_ID } from '../ai/malleus';
 
 // Carica variabili ambiente da .env solo se non sono già impostate, senza sovrascrivere quelle esistenti.
 if (!process.env.OPENAI_API_KEY && !process.env.AI_API_KEY && fs.existsSync('.env')) {
@@ -109,12 +110,17 @@ export class ConfigLoader {
     // Tolerates missing sections (loadLenient)
     const ai = data.ai || {};
     const processingRaw = data.processing || null;
+    const openaiBaseUrl = String(ai.openai_base_url || '').trim();
+    const openaiModelId = String(ai.openai_model_id || '').trim();
+    // The harness provider id and the model reference follow the engine and the model id; the owner never sets them.
+    const openaiProviderId = engineOf(ai) === 'malleus' ? MALLEUS_PROVIDER_ID : 'openai';
+    const modelName = openaiBaseUrl && openaiModelId ? `${openaiProviderId}/${openaiModelId}` : String(ai.model_name || '');
 
     return {
       ai: {
         provider: ai.provider || 'pi',
         apiKey: ai.api_key || '',
-        modelName: ai.model_name || '',
+        modelName,
         thinkingLevel: ai.openai_thinking_level || 'medium',
         defaultSystemPrompt: ai.default_system_prompt || '',
         language: ai.language || 'italiano',
@@ -123,9 +129,9 @@ export class ConfigLoader {
         embeddingModel: ai.embedding_model || '',
         embeddingApiKey: ai.embedding_api_key || '',
         embeddingDimensions: ai.embedding_dimensions || 1024,
-        openaiBaseUrl: String(ai.openai_base_url || '').trim(),
-        openaiModelId: String(ai.openai_model_id || '').trim(),
-        openaiProviderId: String(ai.openai_provider_id || '').trim() || 'llama',
+        openaiBaseUrl,
+        openaiModelId,
+        openaiProviderId,
         openaiModelDisplayName: String(ai.openai_model_display_name || '').trim(),
         openaiContextWindow: Number(ai.openai_context_window) || undefined,
         openaiMaxTokens: Number(ai.openai_max_tokens) || undefined,

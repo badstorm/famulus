@@ -109,10 +109,24 @@ test('the config gives the harness the model details and its own section', () =>
   const { ConfigLoader } = require('../dist/config');
   const config = ConfigLoader.loadWithEnv(file);
   assert.equal(config.ai.openaiProviderId, 'malleus');
+  assert.equal(config.ai.modelName, 'malleus/qwen');
   assert.equal(config.ai.openaiContextWindow, 65536);
   assert.equal(config.ai.openaiSupportsImages, false);
   assert.equal(config.ai.openaiReasoning, undefined);
   assert.deepEqual(config.extra.pi, { bash_timeout_s: 60 });
+
+  const other = path.join(tmpData, 'openai.yaml');
+  fs.writeFileSync(other, [
+    'ai:',
+    '  default_system_prompt: "x"',
+    '  engine: "openai"',
+    '  openai_base_url: "https://models.example/v1"',
+    '  openai_model_id: "qwen"',
+    '',
+  ].join('\n'));
+  const derived = ConfigLoader.loadWithEnv(other);
+  assert.equal(derived.ai.openaiProviderId, 'openai');
+  assert.equal(derived.ai.modelName, 'openai/qwen');
 });
 
 test("the system prompt is the owner's, then the core's work rules and the active modules", () => {
@@ -122,4 +136,20 @@ test("the system prompt is the owner's, then the core's work rules and the activ
   assert.match(prompt, /Do not install packages/);
   assert.doesNotMatch(prompt, /npx install/);
   assert.match(prompt, /## Active modules\n- database: /);
+});
+
+test('configSections offers the harness modules as the choices of ai.provider', () => {
+  const { configSections } = require('../dist/config/sections');
+  const { harness: a } = fakeHarness('pi');
+  const { harness: b } = fakeHarness('other');
+  const mod = (name: string, harness: any) => ({ name, harness }) as any;
+  const withOne = configSections([mod('pi', a)] as any);
+  assert.deepEqual(withOne.find((s: any) => s.section === 'ai').schema.properties.provider.enum, ['pi']);
+  const aiSchema = withOne.find((s: any) => s.section === 'ai').schema;
+  assert.deepEqual([aiSchema.properties.openai_provider_id['x-hidden'], aiSchema.properties.model_name['x-hidden']], [true, true]);
+  const withTwo = configSections([mod('pi', a), mod('other', b)] as any);
+  assert.deepEqual(withTwo.find((s: any) => s.section === 'ai').schema.properties.provider.enum, ['pi', 'other']);
+  const without = configSections([mod('mail', undefined)] as any);
+  assert.equal(without.find((s: any) => s.section === 'ai').schema.properties.provider.enum, undefined);
+  assert.equal(require('../dist/config/sections').CORE_SECTIONS.find((s: any) => s.section === 'ai').schema.properties.provider.enum, undefined, 'the static schema is not mutated');
 });

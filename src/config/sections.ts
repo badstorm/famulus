@@ -29,10 +29,10 @@ export const CORE_SECTIONS: ModuleConfigSection[] = [
         provider: str('Agent harness', { description: 'Its module id (e.g. pi), when the project has more than one', default: 'pi' }),
         engine: str('Engine', { enum: ['malleus', 'openai'], default: 'malleus', description: 'Malleus, or any OpenAI-compatible server' }),
         openai_base_url: str('Server URL', { examples: ['http://malleus:8090/v1'] }),
-        openai_provider_id: str('Provider id', { pattern: '^[^/]*$', default: 'malleus' }),
+        openai_provider_id: str('Provider id', { pattern: '^[^/]*$', default: 'malleus', 'x-hidden': true }),
         openai_model_id: str('Model id', { description: "As listed by the server's /v1/models" }),
         openai_model_display_name: str('Model display name'),
-        model_name: str('Model reference', { description: '"<provider id>/<model id>"' }),
+        model_name: str('Model reference', { description: '"<provider id>/<model id>"', 'x-hidden': true }),
         api_key: secret('API key', { description: 'Only if the server asks for one (or OPENAI_API_KEY)' }),
         default_system_prompt: str('System prompt', { minLength: 1, 'x-widget': 'textarea' }),
         language: str('Language', { description: 'e.g. "Italian"; empty = the language of the request' }),
@@ -136,10 +136,27 @@ export const CORE_SECTIONS: ModuleConfigSection[] = [
   },
 ];
 
+/** The ai section with the harness modules loaded as the choices of ai.provider (the id, e.g. pi). */
+function withHarnessChoices(sections: ModuleConfigSection[], modules: BaseModule[]): ModuleConfigSection[] {
+  const harnesses = [...new Set(modules.map((m: any) => m?.harness?.id).filter((id: any): id is string => typeof id === 'string' && id.length > 0))];
+  if (!harnesses.length) return sections;
+  return sections.map((section) => {
+    if (section.section !== 'ai') return section;
+    const properties = section.schema.properties;
+    const provider = properties?.provider;
+    if (!properties || !provider) return section;
+    return {
+      ...section,
+      schema: { ...section.schema, properties: { ...properties, provider: { ...provider, enum: harnesses } } },
+    };
+  });
+}
+
 /** The core's sections, then each module's (first declaration of a section wins). */
 export function configSections(modules: Iterable<BaseModule>): (ModuleConfigSection & { module?: string })[] {
-  const out: (ModuleConfigSection & { module?: string })[] = [...CORE_SECTIONS];
-  for (const m of modules) {
+  const list = Array.from(modules);
+  const out: (ModuleConfigSection & { module?: string })[] = [...withHarnessChoices(CORE_SECTIONS, list)];
+  for (const m of list) {
     const own = m.configSection;
     if (own?.section && own.schema && !out.some((s) => s.section === own.section)) out.push({ ...own, module: m.name });
   }
